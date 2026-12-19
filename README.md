@@ -13,10 +13,17 @@ A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1
 
 ## What you need
 
-- GTA VI for Xbox, build 1.0.2.1, played through VODKA (tested with the launcher's VODKA 0.7.6).
+- GTA VI for Xbox, build 1.0.2.1, played through VODKA (tested with VODKA 0.7.6 from the Americas Launcher).
 - VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. The plugin was tested in the game with VISE 0.9.0 and 0.7.0, as they come from [VISE's releases](https://github.com/letilav0/VISE/releases).
 
 Phone Wallpaper adds one file to VISE's `plugins` folder and replaces none of VISE's files. VODKA itself is not changed either.
+
+> [!IMPORTANT]
+> **Tested only with the Americas Launcher.** Phone Wallpaper has only been tried with VODKA as the Americas Launcher installs and starts it. It hasn't been tested without the launcher.
+>
+> - It reads your camera photos from `%LOCALAPPDATA%\larp\data\7952987A\storage`, VODKA's usual data folder (or from under `LARP_DATA_DIR`, when that is set). A portable VODKA that keeps its `data` folder beside `vodka.exe` keeps the photos there, and the plugin won't find them.
+> - It keeps its settings in `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`. It makes that folder itself, with `larp` and `mods` if they don't exist yet.
+> - In `vise.log`, the line that starts `[PhoneWallpaper] v1.5.2 ready` names both folders.
 
 ## Installing
 
@@ -101,7 +108,7 @@ A key is a letter, a digit, Num0-Num9, F1-F4, F11-F24, Delete, Home, End, PageUp
 ## Files
 
 - `<VODKA>\plugins\PhoneWallpaper.asi`: the plugin, the only file it puts in VODKA's folder. `<VODKA>` is the folder with `vodka.exe` and VISE's `vise_core.dll`.
-- In `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`, made at the first start:
+- In `%LOCALAPPDATA%\larp\mods\PhoneWallpaper` (or in `PhoneWallpaper` under `LARP_MODS_DIR`, when that is set), made at the first start:
   - `PhoneWallpaper.ini`: the settings;
   - `modsettings.ini`: how the Mod Settings page shows this plugin and its keys;
   - `state.ini`: the last choice, the part of it shown, and the phone's own wallpaper.
