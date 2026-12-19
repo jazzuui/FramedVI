@@ -3,7 +3,7 @@
 A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1, played on PC through VODKA). It puts the photos you take with the phone's camera on the phone as its wallpaper.
 
 > [!WARNING]
-> **This mod needs more testing, and it may not work correctly.** It has been tried on one PC only, with one set of mods, and with a controller only simulated through XInput (not yet a physical one). Other mods, other versions of VODKA or VISE, or other keyboards and controllers may not work with it. If something goes wrong, [remove it](#removing-it).
+> **This mod needs more testing, and it may not work correctly.** So far it has been tried with one set of mods, and with a controller only simulated through XInput (not yet a physical one). Other mods, other versions of VODKA or VISE, or other keyboards and controllers may not work with it. If something goes wrong, [remove it](#removing-it).
 
 ![The phone's home screen with a camera photo as its wallpaper](docs/phone-home.jpg)
 
@@ -16,9 +16,12 @@ A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1
 
 ## What you need
 
-- GTA VI for Xbox, build 1.0.2.1, played through VODKA. 1.6.0 was tested with VODKA 0.8.1 from the Americas Launcher (1.5.2 with VODKA 0.7.6).
+- A legal copy of the game's files: GTA VI for Xbox, build 1.0.2.1.
+- VODKA, which plays the game on PC. 1.6.0 was tested with VODKA 0.8.1 from the Americas Launcher (1.5.2 with VODKA 0.7.6).
 - VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. 1.6.0 was tested in the game with VISE 0.9.0 (a build with the pause-menu fixes of [letilav0/VISE#356](https://github.com/letilav0/VISE/pull/356), which this plugin doesn't use). 1.5.2 was tested with VISE 0.9.0 and 0.7.0 as they come from [VISE's releases](https://github.com/letilav0/VISE/releases).
 - For a controller in the wallpaper window: one that VODKA reads through XInput, such as an Xbox controller (see [Controllers](#controllers)).
+
+**No game files are shared in any of my mods**, and I don't support the use of illegally obtained game files.
 
 Phone Wallpaper adds one file to VISE's `plugins` folder and replaces none of VISE's files. VODKA's files are not changed either.
 
