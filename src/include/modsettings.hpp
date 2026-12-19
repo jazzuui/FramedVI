@@ -3,8 +3,9 @@
 //
 //  - Keys: the keys a mod can use, and how a settings file names them: a
 //    letter, a digit, Num0-Num9, F1-F24 (not F5-F10, VODKA's), Delete, Home,
-//    End, PageUp, PageDown, or the character a key types without Shift on the
-//    keyboard's layout (Ö is VK_OEM_3 on a Finnish one; not VODKA's [ and ]).
+//    End, PageUp, PageDown, the arrows (Left, Right, Up, Down), Space, or the
+//    character a key types without Shift on the keyboard's layout (Ö is
+//    VK_OEM_3 on a Finnish one; not VODKA's [ and ]).
 //  - Settings files: key=value lines, read as UTF-8 or else the ANSI code
 //    page, one line at a time; ';' and '#' start comments, [sections] are
 //    ignored, the last line of a key counts. set_lines() changes a key's
@@ -25,6 +26,9 @@
 //      about=Where the key works and what it does.
 //      default=P
 //      refuse=F1, F2               ; keys it can't take (optional)
+//      alone=1                     ; 1: where the key works the game gets no
+//                                  ; keys (the mod holds them), so a key the
+//                                  ; game uses is no clash there (optional)
 
 #pragma once
 
@@ -180,7 +184,8 @@ inline uint32_t key_code(const std::wstring& text, const std::vector<HKL>& layou
         uint32_t vk;
     } named[] = {{L"delete", VK_DELETE}, {L"home", VK_HOME},     {L"end", VK_END},
                  {L"pageup", VK_PRIOR},  {L"pagedown", VK_NEXT}, {L"pgup", VK_PRIOR},
-                 {L"pgdn", VK_NEXT}};
+                 {L"pgdn", VK_NEXT},     {L"left", VK_LEFT},     {L"right", VK_RIGHT},
+                 {L"up", VK_UP},         {L"down", VK_DOWN},     {L"space", VK_SPACE}};
     for (const auto& k : named) {
         if (name == k.name)
             return k.vk;
@@ -209,6 +214,11 @@ inline std::string key_label(uint32_t vk)
     case VK_END: return "End";
     case VK_PRIOR: return "PgUp";
     case VK_NEXT: return "PgDn";
+    case VK_LEFT: return "Left";
+    case VK_RIGHT: return "Right";
+    case VK_UP: return "Up";
+    case VK_DOWN: return "Down";
+    case VK_SPACE: return "Space";
     default: return {};
     }
 }
@@ -273,6 +283,16 @@ inline std::wstring key_text(uint32_t vk, const std::vector<HKL>& layouts)
         text = L"PageUp";
     else if (vk == VK_NEXT)
         text = L"PageDown";
+    else if (vk == VK_LEFT)
+        text = L"Left";
+    else if (vk == VK_RIGHT)
+        text = L"Right";
+    else if (vk == VK_UP)
+        text = L"Up";
+    else if (vk == VK_DOWN)
+        text = L"Down";
+    else if (vk == VK_SPACE)
+        text = L"Space";
     else if (const wchar_t c = key_char(vk, layouts))
         text = upper(std::wstring(1, c));
     // Only a name that reads back as this very key.
@@ -446,6 +466,7 @@ struct KeyInfo {
     std::string about;
     std::wstring default_text;       // its default, as the settings file names it
     std::vector<std::wstring> refuse;// keys it can't take, by name
+    bool alone = false;              // where it works the game gets no keys
 };
 
 struct ModInfo {
@@ -532,6 +553,8 @@ inline ModInfo read_mod_info(const std::string& bytes)
                 k.default_text = value;
             else if (key == L"refuse")
                 k.refuse = split_list(value);
+            else if (key == L"alone")
+                k.alone = !value.empty() && !is_off_value(value);
         }
     }
     // A key needs its id; its name is the id when it has none.

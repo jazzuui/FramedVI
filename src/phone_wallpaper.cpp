@@ -22,29 +22,42 @@
 // %LOCALAPPDATA%\larp\mods.
 //
 // From the Gallery (1.3.0): with one of your photos open in the phone's
-// Gallery app (My Photos), P (gallery_key) opens the wallpaper window (1.4.0):
-// the photo with the part the phone will show outlined (the rest dimmed), and
-// a phone showing that part. J L I K move the part, U O zoom, Ö fits it again
-// (1.4.1; 1.4.0 had 4 6 8 2, 7 9 and 5), P sets it as the wallpaper and N
-// closes the window; state.ini keeps the part. The photo is read from its
-// gallery file (see "gallery"). The pictures the game comes with (Personal
-// and the other albums) are not offered: under VODKA they live on the graphics
-// card only, out of a plugin's reach.
+// Gallery app (My Photos), P (gallery_key) opens the wallpaper window (1.4.0),
+// as does a controller's right stick click (1.6.0): the photo with the part
+// the phone will show outlined (the rest dimmed), and a phone showing that
+// part. The arrows move the part (1.6.0; J L I K from 1.4.1, 4 6 8 2 in
+// 1.4.0), U O zoom, F fits it again, Space sets it as the wallpaper, and Esc
+// or R closes the window (1.6.0; Ö, P and N before); the mouse drags the
+// outline (or the picture on the phone) and its wheel zooms (1.6.0). A
+// controller works it too (1.6.0): the right stick or the D-pad move, LB and
+// RB zoom, X fits, A sets and B cancels. The window shows the controller's
+// buttons once a controller is used, and the keys again once a key or the
+// mouse is. state.ini keeps the part. The photo is read from its gallery file
+// (see "gallery"). The pictures the game comes with (Personal and the other
+// albums) are not offered: under VODKA they live on the graphics card only,
+// out of a plugin's reach.
 //
-// Keys: VODKA reads the keyboard for the game itself, so the game sees every
-// key the window uses; nothing can hold them back without changing VODKA.
-// VODKA turns the arrows, WASD, IJKL, Enter, Space, Esc, Backspace, Tab and
-// more into the controller and takes [ ] and F5-F10; VISE's menu is Insert.
-// In the Gallery's photo view, where the window opens, I J K L (the right
-// stick) and U O do nothing in the game (the player tried them), so the
-// window uses them. A key can also be named by the character it types without
-// Shift: Ö is the key that types it on the keyboard's layout (VK_OEM_3 on a
-// Finnish one). A card at the left of the screen offers P while a photo is
-// open. The window and the card are drawn on VISE's overlay; the photo in it
-// is a canvas of VISE's (vise_core_get_ui_bridge).
+// Keys, mouse and controller: VODKA reads the keyboard and the mouse for the
+// game itself (it turns the arrows, WASD, IJKL, Enter, Space, Esc, Backspace,
+// Tab, the wheel and more into the controller, and takes [ ] and F5-F10;
+// VISE's menu is Insert), but only while the game's window is the one in
+// front; and a controller through XInput (VISE's stand-in xinput1_4.dll in
+// between). While the wallpaper window is open (1.6.0) the plugin tells
+// vodka.exe that no window is in front and that the controller has nothing
+// down (see "holding the game's input"): VODKA lets go of the mouse and the
+// cursor shows, and the game gets no keys, mouse buttons, wheel or
+// controller, as when the player switches to another window. So the keys and
+// buttons the window uses are its own while it is open; while the card offers
+// the window, the right stick's click is the plugin's. A key can also be
+// named by the character it types without Shift: Ö is the key that types it
+// on the keyboard's layout (VK_OEM_3 on a Finnish one). A card at the left of
+// the screen offers P (or the right stick's click) while a photo is open. The
+// window and the card are drawn on VISE's overlay; the photo in it is a
+// canvas of VISE's (vise_core_get_ui_bridge).
 //
-// Mod Settings (1.5.0): the pause menu's Mod Settings page (ModSettings.asi)
-// lists this mod and changes its keys. modsettings.ini beside the settings
+// Mod Settings (1.5.0): the pause menu's Mod Settings page (ModSettings.asi;
+// Manage Mods, ManageMods.asi, from its 3.0.0) lists this mod and changes its
+// keys. modsettings.ini beside the settings
 // tells it which keys there are (written at start when it is missing or not
 // this version's); the page writes a changed key into PhoneWallpaper.ini, and
 // the keys are read again within half a second of the file changing (the
@@ -72,6 +85,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <Xinput.h>
 #include <intrin.h>
 #include <shlwapi.h>
 #include <wincodec.h>
@@ -104,7 +118,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr const char* kVersion = "1.5.2";
+constexpr const char* kVersion = "1.6.0";
 // phone_home_background_01, the phone's first stock wallpaper: "the phone's
 // own" when the one the game shows was never read.
 constexpr uint64_t kStockWallpaper = 0xC58E8A5D46542B25ull;
@@ -150,11 +164,44 @@ constexpr double kPreviewPixels = 1024.0 * 1024.0;
 enum Why : uint8_t { kRestore = 0, kTap = 1, kGallery = 2 };
 
 // The wallpaper window's keys, in the settings' order.
-enum EditorKey : int { kLeft = 0, kRight, kUp, kDown, kZoomOut, kZoomIn, kFit, kCancel, kEditorKeys };
+enum EditorKey : int { kLeft = 0, kRight, kUp, kDown, kZoomOut, kZoomIn, kFit, kSet, kCancel, kEditorKeys };
 const wchar_t* const kEditorKeyNames[kEditorKeys] = {L"move_left_key", L"move_right_key", L"move_up_key",
                                                      L"move_down_key", L"zoom_out_key",   L"zoom_in_key",
-                                                     L"fit_key",       L"cancel_key"};
-const wchar_t* const kEditorKeyDefaults[kEditorKeys] = {L"J", L"L", L"I", L"K", L"U", L"O", L"\u00D6", L"N"};
+                                                     L"fit_key",       L"set_key",        L"cancel_key"};
+// No key zooms unless one is named: the mouse wheel, Num - and Num + do (and a
+// controller's LB and RB).
+const wchar_t* const kEditorKeyDefaults[kEditorKeys] = {L"Left", L"Right", L"Up", L"Down", L"",
+                                                        L"",     L"F",     L"Space", L"R"};
+// One notch of the mouse wheel in the window zooms this many times.
+constexpr double kWheelZoom = 1.1;
+// While the wallpaper window is drawn the game's input is held this long past
+// each frame (ms); once it closes, while a key or button it uses is still
+// down, at most this long (ms).
+constexpr uint64_t kHoldMs = 400;
+constexpr uint64_t kReleaseMs = 1000;
+// The controller in the wallpaper window (1.6.0), by XInput's buttons: the
+// D-pad and the right stick move the part, LB and RB zoom, X fits, A sets
+// and B cancels. While the card offers the window, the right stick's click
+// opens it.
+constexpr WORD kPadFit = XINPUT_GAMEPAD_X;
+constexpr WORD kPadSet = XINPUT_GAMEPAD_A;
+constexpr WORD kPadCancel = XINPUT_GAMEPAD_B;
+constexpr WORD kPadZoomOut = XINPUT_GAMEPAD_LEFT_SHOULDER;
+constexpr WORD kPadZoomIn = XINPUT_GAMEPAD_RIGHT_SHOULDER;
+constexpr WORD kPadOpen = XINPUT_GAMEPAD_RIGHT_THUMB;
+// What of a controller the window and the card use: while one of these is
+// down (or the right stick pushed) once the window closes, the game's input
+// stays held (the release hold).
+constexpr WORD kPadWindow = XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN | XINPUT_GAMEPAD_DPAD_LEFT |
+                            XINPUT_GAMEPAD_DPAD_RIGHT | kPadFit | kPadSet | kPadCancel | kPadZoomOut | kPadZoomIn |
+                            kPadOpen;
+// VODKA asks XInput about its controllers at each poll, and about an empty
+// slot once a second: asked within this long (ms), it reads them that way.
+constexpr uint64_t kPadAskedMs = 3000;
+// A stick or trigger past these counts as the controller used (a stick at
+// rest can lean a little; its dead zone for moving is XInput's own).
+constexpr int kStickUsed = 14000;
+constexpr int kTriggerUsed = 64;
 
 // ---------------------------------------------------------------- text ----
 
@@ -329,12 +376,12 @@ bool make_folders(const std::wstring& folder)
 // whenever PhoneWallpaper.ini changes (the pause menu's Mod Settings page
 // writes it): each read makes a new Keys, handed to the threads whole.
 struct Keys {
-    uint32_t gallery = 'P';       // opens the wallpaper window, and sets the photo there (0: off)
+    uint32_t gallery = 'P';       // opens the wallpaper window (0: off)
     std::string gallery_name = "P";
     // The wallpaper window's keys (EditorKey order; 0: none) and their labels.
-    // (Ö: the key that types it on a Nordic layout.)
-    uint32_t editor[kEditorKeys] = {'J', 'L', 'I', 'K', 'U', 'O', VK_OEM_3, 'N'};
-    std::string labels[kEditorKeys] = {"J", "L", "I", "K", "U", "O", "\xC3\x96", "N"};
+    // Esc cancels as well, and the mouse wheel, Num - and Num + zoom.
+    uint32_t editor[kEditorKeys] = {VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, 0, 0, 'F', VK_SPACE, 'R'};
+    std::string labels[kEditorKeys] = {"Left", "Right", "Up", "Down", "", "", "F", "Space", "R"};
 };
 
 struct Settings {
@@ -364,17 +411,44 @@ const char kDefaultSettings[] =
     "; tips: 1 shows a tip naming the picture after each tap, 0 does not.\r\n"
     "tips=1\r\n";
 
-// Added in 1.3.0 (appended to a file an older version wrote).
+// Added in 1.3.0 (appended to a file an older version wrote); its comment as
+// 1.6.0 has it.
 const char kGallerySettings[] =
     "\r\n"
     "; gallery_key: with a photo of yours open in the phone's Gallery app (My Photos),\r\n"
-    ";   opens the wallpaper window; in the window it sets the photo as the wallpaper.\r\n"
+    ";   opens the wallpaper window (so does a controller's right stick click).\r\n"
     ";   A letter, a digit, Num0-Num9, F1-F24 (not F5-F10, VODKA's), Delete, Home,\r\n"
     ";   End, PageUp or PageDown. Empty: off.\r\n"
     "gallery_key=P\r\n";
+// The second line of that comment as 1.4.0 to 1.5.2 wrote it (P set the photo
+// in the window too), and as 1.6.0 writes it.
+const char kGalleryLine140[] = ";   opens the wallpaper window; in the window it sets the photo as the wallpaper.\r\n";
+const char kGalleryLine[] = ";   opens the wallpaper window (so does a controller's right stick click).\r\n";
 
-// Added in 1.4.0 (its keys as 1.4.1 has them).
+// Added in 1.4.0 (its keys and comment as 1.6.0 has them).
 const char kEditorSettings[] =
+    "; The wallpaper window shows the photo with the part the phone will show\r\n"
+    ";   outlined, and a phone showing it. While it is open the game gets no keys,\r\n"
+    ";   mouse or controller. Drag the outline, or the picture on the phone, with\r\n"
+    ";   the mouse and zoom with its wheel (Num - and Num + zoom too), or use these\r\n"
+    ";   keys (Esc cancels too). A controller works it as well: the right stick or\r\n"
+    ";   the D-pad move, LB and RB zoom, X fits, A sets the photo and B cancels.\r\n"
+    ";   The keys are named as gallery_key, as Left, Right, Up, Down (the arrows)\r\n"
+    ";   or Space, or by the character the key types without Shift, such as \xC3\x96.\r\n"
+    ";   Empty: off (no key zooms unless you name one).\r\n"
+    "move_left_key=Left\r\n"
+    "move_right_key=Right\r\n"
+    "move_up_key=Up\r\n"
+    "move_down_key=Down\r\n"
+    "zoom_out_key=\r\n"
+    "zoom_in_key=\r\n"
+    "fit_key=F\r\n"
+    "set_key=Space\r\n"
+    "cancel_key=R\r\n";
+
+// What 1.4.1 to 1.5.2 wrote (J L I K moved the part, Ö fitted it, N cancelled
+// and P set the photo), brought up to the above.
+const char kEditorSettings141[] =
     "; The wallpaper window shows the photo with the part the phone will show\r\n"
     ";   outlined, and a phone showing it. Its keys: named as gallery_key, or by\r\n"
     ";   the character the key types without Shift, such as \xC3\x96. Empty: off.\r\n"
@@ -443,6 +517,13 @@ std::string missing_lines(const std::string& block, const std::string& text)
     return out;
 }
 
+// The comment that starts a block of the window's keys (up to its first key).
+std::string keys_comment(const char* block)
+{
+    const char* const first = std::strstr(block, "move_left_key=");
+    return first ? std::string(block, first) : std::string{};
+}
+
 // Brings a settings file an older version wrote up to this one; false: as it was.
 bool upgrade_settings(std::string& text)
 {
@@ -473,17 +554,84 @@ bool upgrade_settings(std::string& text)
             text += missing_lines(kEditorSettings, text);
         }
     }
+    // 1.4.0 to 1.5.2's comment of gallery_key (P set the photo in the window
+    // too): the line of now.
+    if (const auto at = text.find(kGalleryLine140); at != std::string::npos)
+        text.replace(at, std::strlen(kGalleryLine140), kGalleryLine);
     // 1.4.0's keys, as it wrote them: the ones of now.
     if (const auto at = text.find(kEditorSettings140); at != std::string::npos)
         text.replace(at, std::strlen(kEditorSettings140), kEditorSettings);
+    // 1.4.1 to 1.5.2's window keys: the comment of now in its place, and the
+    // keys of now for those still as those versions had them (J L I K moved
+    // the part, U and O zoomed, Ö fitted it, N cancelled), unless another
+    // setting of the file names the key of now. A file that changed a key
+    // keeps its own.
+    // Only in a file with that comment: from 1.6.0 on, the keys are a choice.
+    const std::string comment141 = keys_comment(kEditorSettings141);
+    if (const auto at = text.find(comment141); at != std::string::npos) {
+        text.replace(at, comment141.size(), keys_comment(kEditorSettings));
+        const Pairs pairs = parse_pairs(text);
+        const auto is = [&](const wchar_t* key, const wchar_t* value) {
+            return lower(lookup(pairs, key)) == lower(std::wstring(value));
+        };
+        // Whether a key setting of the file other than `self` names `value`.
+        const auto taken = [&](const wchar_t* value, const wchar_t* self) {
+            if (std::wstring(L"gallery_key") != self && is(L"gallery_key", value))
+                return true;
+            for (const wchar_t* key : kEditorKeyNames) {
+                if (std::wstring(key) != self && is(key, value))
+                    return true;
+            }
+            return false;
+        };
+        std::vector<modsettings::Change> changes;
+        if (is(L"move_left_key", L"j") && is(L"move_right_key", L"l") && is(L"move_up_key", L"i") &&
+            is(L"move_down_key", L"k") && !taken(L"Left", L"move_left_key") &&
+            !taken(L"Right", L"move_right_key") && !taken(L"Up", L"move_up_key") &&
+            !taken(L"Down", L"move_down_key")) {
+            changes.push_back({"move_left_key", "Left"});
+            changes.push_back({"move_right_key", "Right"});
+            changes.push_back({"move_up_key", "Up"});
+            changes.push_back({"move_down_key", "Down"});
+        }
+        if (is(L"fit_key", L"\u00D6") && !taken(L"F", L"fit_key"))
+            changes.push_back({"fit_key", "F"});
+        if (is(L"cancel_key", L"n") && !taken(L"R", L"cancel_key"))
+            changes.push_back({"cancel_key", "R"});
+        // No key zooms now unless one is named (the mouse wheel does).
+        if (is(L"zoom_out_key", L"u"))
+            changes.push_back({"zoom_out_key", ""});
+        if (is(L"zoom_in_key", L"o"))
+            changes.push_back({"zoom_in_key", ""});
+        if (!changes.empty())
+            text = modsettings::set_lines(text, changes);
+    }
+    // set_key (1.6.0), in a file without it: above cancel_key, as the file of
+    // now has it.
+    const Pairs have = parse_pairs(text);
+    if (std::none_of(have.begin(), have.end(), [](const auto& pair) { return pair.first == L"set_key"; })) {
+        std::size_t line = 0;
+        for (std::size_t at = text.find("cancel_key"); at != std::string::npos;
+             at = text.find("cancel_key", at + 1)) {
+            if (at == 0 || text[at - 1] == '\n') {
+                line = at + 1;   // one past the line's start
+                break;
+            }
+        }
+        if (line)
+            text.insert(line - 1, text.find("\r\n") != std::string::npos ? "set_key=Space\r\n" : "set_key=Space\n");
+        else
+            text = modsettings::set_lines(text, {{"set_key", "Space"}});
+    }
     return text != before;
 }
 
 // The keys a setting can name, and how the screen names them: shared with the
 // pause menu's Mod Settings page (ModSettings.asi), so the two agree on every
 // key (modsettings.hpp). A letter, a digit, Num0-Num9, F1-F24 (not F5-F10,
-// VODKA's), Delete, Home, End, PageUp, PageDown, or the key that types a
-// character without Shift on the keyboard's layout (not VODKA's [ and ]).
+// VODKA's), Delete, Home, End, PageUp, PageDown, an arrow (1.6.0), or the key
+// that types a character without Shift on the keyboard's layout (not VODKA's
+// [ and ]).
 using modsettings::is_key;
 using modsettings::key_code;
 using modsettings::key_label;
@@ -491,6 +639,18 @@ using modsettings::key_name;
 using modsettings::keyboard_layouts;
 using modsettings::layout_key;
 using modsettings::same_key;
+
+bool is_arrow(uint32_t vk)
+{
+    return vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN;
+}
+
+// Keys gallery_key can't be: in the Gallery, where it opens the window, the
+// game sees the key (the arrows are its D-pad, the next photo; Space its A).
+bool gallery_refused(uint32_t vk)
+{
+    return is_arrow(vk) || vk == VK_SPACE;
+}
 
 std::wstring mod_folder()
 {
@@ -530,6 +690,8 @@ Keys read_keys(const Pairs& pairs)
     const auto layouts = keyboard_layouts();
     const auto gallery_text = lookup(pairs, L"gallery_key", L"P");
     keys.gallery = key_code(gallery_text, layouts);
+    if (gallery_refused(keys.gallery))
+        keys.gallery = 0;
     keys.gallery_name = key_name(gallery_text, keys.gallery);
     for (int k = 0; k < kEditorKeys; ++k) {
         const auto text = lookup(pairs, kEditorKeyNames[k], kEditorKeyDefaults[k]);
@@ -584,17 +746,20 @@ Settings load_settings(const std::wstring& folder)
 // in the settings' order, with what each does.
 std::string mod_info_text()
 {
-    static const char* const editor_names[kEditorKeys] = {"Move left", "Move right", "Move up",       "Move down",
-                                                          "Zoom out",  "Zoom in",    "Fit the photo", "Cancel"};
+    static const char* const editor_names[kEditorKeys] = {
+        "Move left", "Move right", "Move up", "Move down", "Zoom out", "Zoom in", "Fit the photo",
+        "Set as wallpaper", "Cancel"};
     static const char* const editor_about[kEditorKeys] = {
         "In the wallpaper window: moves the part the phone shows to the left.",
         "In the wallpaper window: moves the part the phone shows to the right.",
         "In the wallpaper window: moves the part the phone shows up.",
         "In the wallpaper window: moves the part the phone shows down.",
-        "In the wallpaper window: shows more of the photo.",
-        "In the wallpaper window: shows less of the photo, bigger.",
+        "In the wallpaper window: shows more of the photo. None by default: the mouse wheel and Num - zoom out.",
+        "In the wallpaper window: shows less of the photo, bigger. None by default: the mouse wheel and Num + "
+        "zoom in.",
         "In the wallpaper window: back to the most of the photo, in the middle.",
-        "In the wallpaper window: closes it and keeps the wallpaper as it was."};
+        "In the wallpaper window: sets the part in the outline as the phone's wallpaper.",
+        "In the wallpaper window: closes it and keeps the wallpaper as it was (Esc does too)."};
     std::string text = std::string(
                            "; What the pause menu's Mod Settings page (ModSettings.asi) shows of PhoneWallpaper.\r\n"
                            "; PhoneWallpaper writes this file at start: a change here is not kept. The keys\r\n"
@@ -612,12 +777,16 @@ std::string mod_info_text()
                        "[key]\r\n"
                        "id=gallery_key\r\n"
                        "name=Wallpaper window\r\n"
-                       "about=With a photo of yours open in the phone's Gallery: opens the wallpaper window. In the "
-                       "window: sets the photo as the wallpaper.\r\n"
-                       "default=P\r\n";
+                       "about=With a photo of yours open in the phone's Gallery: opens the wallpaper window (so "
+                       "does a controller's right stick click).\r\n"
+                       "default=P\r\n"
+                       // The Gallery's own: the game sees the key there (gallery_refused).
+                       "refuse=Left, Right, Up, Down, Space\r\n";
+    // While the window is open the game gets no keys (see "holding the game's
+    // input"): its keys are its own there.
     for (int k = 0; k < kEditorKeys; ++k) {
         text += "\r\n[key]\r\nid=" + utf8(kEditorKeyNames[k]) + "\r\nname=" + editor_names[k] +
-                "\r\nabout=" + editor_about[k] + "\r\ndefault=" + utf8(kEditorKeyDefaults[k]) + "\r\n";
+                "\r\nabout=" + editor_about[k] + "\r\ndefault=" + utf8(kEditorKeyDefaults[k]) + "\r\nalone=1\r\n";
     }
     return text;
 }
@@ -645,7 +814,7 @@ bool settings_written(const std::wstring& folder, FILETIME& written)
     return true;
 }
 
-// The keys for the log: "P; J L I K U O Ö N" (a key that is off: -).
+// The keys for the log: "P; Left Right Up Down U O Ö N" (a key that is off: -).
 std::string keys_text(const Keys& keys)
 {
     std::string text = keys.gallery ? keys.gallery_name : "-";
@@ -1074,20 +1243,31 @@ void move_part(double width, double height, double aspect, PartState& s, double 
         s.y = std::clamp(s.y + 2.0 * dy * part.h / room_y, -1.0, 1.0);
 }
 
-// Zooms the part `factor` times (above 1: in), about its middle.
-void zoom_part(double width, double height, double aspect, PartState& s, double factor)
+// Zooms the part `factor` times (above 1: in) about the picture's pixel px,
+// py: that pixel stays where it is in the part (one outside the part counts
+// as the nearest of its edge).
+void zoom_part_at(double width, double height, double aspect, PartState& s, double factor, double px, double py)
 {
     const Box before = crop_part(width, height, aspect, s.zoom, s.x, s.y);
-    if (before.w <= 0.0 || !(factor > 0.0))
+    if (before.w <= 0.0 || before.h <= 0.0 || !(factor > 0.0) || !std::isfinite(px) || !std::isfinite(py))
         return;
-    const double cx = before.x + before.w / 2.0, cy = before.y + before.h / 2.0;
+    const double fx = std::clamp((px - before.x) / before.w, 0.0, 1.0);
+    const double fy = std::clamp((py - before.y) / before.h, 0.0, 1.0);
+    const double at_x = before.x + fx * before.w, at_y = before.y + fy * before.h;
     s.zoom = std::clamp(s.zoom * factor, 1.0, kMaxZoom);
     if (s.zoom < 1.0005)
         s.zoom = 1.0;
     const Box after = crop_part(width, height, aspect, s.zoom, 0.0, 0.0);
     const double room_x = width - after.w, room_y = height - after.h;
-    s.x = room_x >= 1.0 ? std::clamp(2.0 * (cx - after.w / 2.0) / room_x - 1.0, -1.0, 1.0) : 0.0;
-    s.y = room_y >= 1.0 ? std::clamp(2.0 * (cy - after.h / 2.0) / room_y - 1.0, -1.0, 1.0) : 0.0;
+    s.x = room_x >= 1.0 ? std::clamp(2.0 * (at_x - fx * after.w) / room_x - 1.0, -1.0, 1.0) : 0.0;
+    s.y = room_y >= 1.0 ? std::clamp(2.0 * (at_y - fy * after.h) / room_y - 1.0, -1.0, 1.0) : 0.0;
+}
+
+// Zooms the part `factor` times (above 1: in), about its middle.
+void zoom_part(double width, double height, double aspect, PartState& s, double factor)
+{
+    const Box b = crop_part(width, height, aspect, s.zoom, s.x, s.y);
+    zoom_part_at(width, height, aspect, s, factor, b.x + b.w / 2.0, b.y + b.h / 2.0);
 }
 
 // ------------------------------------------------------------ decoding ----
@@ -1485,7 +1665,172 @@ struct KeyHint {
     std::vector<std::string> keys;
     std::string label;
     bool active = true;   // false: it does nothing now (drawn faint)
+    bool pad = false;     // the keys are a controller's buttons (A, B, X, LB, RB, RS, D-pad)
+    bool room_x = true;   // the arrow keys' glyph: false draws Left and Right faint
+    bool room_y = true;   // and Up and Down
 };
+
+// Drawn in a key list in place of a key's name (no key's name starts with
+// \x1f): the four arrow keys as on a keyboard, and the mouse with its left
+// button lit (to drag) or its wheel lit (to zoom).
+const char* const kArrowKeys = "\x1f" "arrow keys";
+const char* const kMouseDrag = "\x1f" "mouse drag";
+const char* const kMouseWheel = "\x1f" "mouse wheel";
+// How much taller than a cap the glyphs are drawn (centred on the cap's row).
+constexpr double kArrowKeysTall = 1.25, kMouseTall = 1.12, kMouseWide = 0.62;
+
+// The arrow keys' glyph, `h` tall: the size of each of its keys, and the gap
+// between them.
+double arrow_key_size(double h, double& gap)
+{
+    gap = std::max(1.0, h * 0.07);
+    return (h - gap) / 2.0;
+}
+
+double arrow_keys_width(double h)
+{
+    double gap = 0.0;
+    const double key = arrow_key_size(h, gap);
+    return 3.0 * key + 2.0 * gap;
+}
+
+// A small solid triangle pointing `dir` (0 left, 1 up, 2 down, 3 right),
+// centred on cx, cy, `s` across its base: lines under a pixel apart.
+void draw_triangle(const Painter& paint, double cx, double cy, double s, int dir, Rgba c)
+{
+    if (!paint.line)
+        return;
+    const double half = s / 2.0, depth = s * 0.6;
+    const int steps = std::max(2, static_cast<int>(std::ceil(depth / 0.7)));
+    for (int i = 0; i < steps; ++i) {
+        const double t = depth * i / steps;              // from the base towards the tip
+        const double w = half * (1.0 - t / depth);
+        const double along = t - depth / 2.0;            // from the middle, towards the tip
+        switch (dir) {
+        case 0:
+            paint.line(cx - along, cy - w, cx - along, cy + w, c, 1.0f);
+            break;
+        case 3:
+            paint.line(cx + along, cy - w, cx + along, cy + w, c, 1.0f);
+            break;
+        case 1:
+            paint.line(cx - w, cy - along, cx + w, cy - along, c, 1.0f);
+            break;
+        default:
+            paint.line(cx - w, cy + along, cx + w, cy + along, c, 1.0f);
+            break;
+        }
+    }
+}
+
+// The four arrow keys, `h` tall at x, y: Up above Left, Down and Right. Left
+// and Right faint without room_x, Up and Down without room_y.
+void draw_arrow_keys(const Painter& paint, double x, double y, double h, float f, float a, bool room_x, bool room_y)
+{
+    double gap = 0.0;
+    const double key = arrow_key_size(h, gap);
+    const float rounding = static_cast<float>(key * 0.24);
+    const float edge = std::max(1.0f, f * 0.06f);
+    const struct {
+        double x, y;
+        int dir;
+        bool on;
+    } keys[4] = {
+        {x + key + gap, y, 1, room_y},
+        {x, y + key + gap, 0, room_x},
+        {x + key + gap, y + key + gap, 2, room_y},
+        {x + 2.0 * (key + gap), y + key + gap, 3, room_x},
+    };
+    for (const auto& k : keys) {
+        const float ka = k.on ? a : a * 0.38f;
+        paint.fill({k.x, k.y, key, key}, {1.0f, 1.0f, 1.0f, 0.13f * ka}, rounding);
+        paint.outline({k.x, k.y, key, key}, {1.0f, 1.0f, 1.0f, 0.55f * ka}, rounding, edge);
+        draw_triangle(paint, k.x + key / 2.0, k.y + key / 2.0, key * 0.46, k.dir, {1.0f, 1.0f, 1.0f, 0.96f * ka});
+    }
+}
+
+// A mouse filling w x h at x, y: its body, the seams of its buttons, and its
+// wheel (to zoom) or its left button (to drag) lit.
+void draw_mouse(const Painter& paint, double x, double y, double w, double h, float f, float a, bool wheel)
+{
+    const float edge = std::max(1.0f, f * 0.07f);
+    const float round = static_cast<float>(w * 0.48);
+    paint.fill({x, y, w, h}, {1.0f, 1.0f, 1.0f, 0.13f * a}, round);
+    paint.outline({x, y, w, h}, {1.0f, 1.0f, 1.0f, 0.55f * a}, round, edge);
+    const double split = y + h * 0.44;   // the buttons' bottom edge
+    const Rgba seam{1.0f, 1.0f, 1.0f, 0.55f * a}, lit{1.0f, 1.0f, 1.0f, 0.96f * a};
+    const double ww = std::max(2.0, w * 0.22), wy = y + h * 0.1, wh = h * 0.24;   // the wheel
+    if (paint.line) {
+        paint.line(x, split, x + w, split, seam, edge);
+        if (wheel) {
+            paint.line(x + w / 2.0, y, x + w / 2.0, wy, seam, edge);
+            paint.line(x + w / 2.0, wy + wh, x + w / 2.0, split, seam, edge);
+        } else {
+            paint.line(x + w / 2.0, y, x + w / 2.0, split, seam, edge);
+        }
+    }
+    if (wheel) {
+        paint.fill({x + (w - ww) / 2.0, wy, ww, wh}, lit, static_cast<float>(ww / 2.0));
+    } else {
+        const double in = edge * 1.6;
+        paint.fill({x + in, y + in, w / 2.0 - in * 1.5, split - y - in * 1.5}, lit, static_cast<float>(round - in));
+    }
+}
+
+// A controller's face button, drawn round.
+bool round_button(const std::string& k)
+{
+    return k == "A" || k == "B" || k == "X" || k == "Y";
+}
+
+// How wide a key's cap is drawn: a key's as its name, at least square; a
+// face button and the D-pad square.
+double cap_width(const std::string& k, bool pad, float tw, float cap_h, float cap_pad)
+{
+    if (k == kArrowKeys)
+        return arrow_keys_width(cap_h * kArrowKeysTall);
+    if (k == kMouseDrag || k == kMouseWheel)
+        return cap_h * kMouseTall * kMouseWide;
+    if (pad && (round_button(k) || k == "D-pad"))
+        return cap_h;
+    return std::max<double>(tw + 2.0f * cap_pad, cap_h);
+}
+
+// One cap at x, y (w x h): a key's, or a controller's button (`pad`): A, B,
+// X and Y round, white with a black letter, a stick (RS, LS) as a pill, the
+// D-pad as a cross; or a glyph (kArrowKeys, kMouseDrag, kMouseWheel). `a`:
+// its strength (faint when it does nothing now); tw, th: its name's size at
+// `f`; room_x, room_y: for the arrow keys.
+void draw_cap(const Painter& paint, const std::string& k, bool pad, double x, double y, double w, double h,
+              float f, float a, float tw, float th, bool room_x = true, bool room_y = true)
+{
+    if (k == kArrowKeys) {
+        const double gh = h * kArrowKeysTall;
+        draw_arrow_keys(paint, x, y - (gh - h) / 2.0, gh, f, a, room_x, room_y);
+        return;
+    }
+    if (k == kMouseDrag || k == kMouseWheel) {
+        const double gh = h * kMouseTall;
+        draw_mouse(paint, x, y - (gh - h) / 2.0, w, gh, f, a, k == kMouseWheel);
+        return;
+    }
+    if (pad && round_button(k)) {
+        paint.fill({x, y, w, h}, {1.0f, 1.0f, 1.0f, 0.92f * a}, static_cast<float>(h / 2.0));
+        paint.text(x + (w - tw) / 2.0, y + (h - th) / 2.0, k, f, VISE_TEXT_WEIGHT_BOLD, {0.0f, 0.0f, 0.0f, a});
+        return;
+    }
+    const float rounding = pad && (k == "RS" || k == "LS") ? static_cast<float>(h / 2.0) : f * 0.3f;
+    paint.fill({x, y, w, h}, {1.0f, 1.0f, 1.0f, 0.13f * a}, rounding);
+    paint.outline({x, y, w, h}, {1.0f, 1.0f, 1.0f, 0.55f * a}, rounding, std::max(1.0f, f * 0.07f));
+    if (pad && k == "D-pad") {
+        const double t = h * 0.2, l = h * 0.62;
+        const Rgba c{1.0f, 1.0f, 1.0f, 0.92f * a};
+        paint.fill({x + (w - l) / 2.0, y + (h - t) / 2.0, l, t}, c, static_cast<float>(t * 0.3));
+        paint.fill({x + (w - t) / 2.0, y + (h - l) / 2.0, t, l}, c, static_cast<float>(t * 0.3));
+        return;
+    }
+    paint.text(x + (w - tw) / 2.0, y + (h - th) / 2.0, k, f, VISE_TEXT_WEIGHT_BOLD, {1.0f, 1.0f, 1.0f, 0.96f * a});
+}
 
 // What the window shows.
 struct EditorScreen {
@@ -1540,7 +1885,7 @@ EditorLayout draw_editor(const Painter& paint, float W, float H, const EditorScr
         for (const auto& k : s.keys[i].keys) {
             float tw = 0.0f, th = 0.0f;
             paint.measure(k, f, VISE_TEXT_WEIGHT_BOLD, tw, th);
-            w += std::max<double>(tw + 2.0f * cap_pad, cap_h) + cap_gap;
+            w += cap_width(k, s.keys[i].pad, tw, cap_h, cap_pad) + cap_gap;
         }
         float tw = 0.0f, th = 0.0f;
         paint.measure(s.keys[i].label, f, VISE_TEXT_WEIGHT_REGULAR, tw, th);
@@ -1680,11 +2025,8 @@ EditorLayout draw_editor(const Painter& paint, float W, float H, const EditorScr
         for (const auto& k : e.keys) {
             float tw = 0.0f, th = 0.0f;
             paint.measure(k, f, VISE_TEXT_WEIGHT_BOLD, tw, th);
-            const double cw = std::max<double>(tw + 2.0f * cap_pad, cap_h);
-            paint.fill({cx, cy, cw, cap_h}, {1.0f, 1.0f, 1.0f, 0.13f * a}, f * 0.3f);
-            paint.outline({cx, cy, cw, cap_h}, {1.0f, 1.0f, 1.0f, 0.55f * a}, f * 0.3f, std::max(1.0f, f * 0.07f));
-            paint.text(cx + (cw - tw) / 2.0, cy + (cap_h - th) / 2.0, k, f, VISE_TEXT_WEIGHT_BOLD,
-                       {1.0f, 1.0f, 1.0f, 0.96f * a});
+            const double cw = cap_width(k, e.pad, tw, cap_h, cap_pad);
+            draw_cap(paint, k, e.pad, cx, cy, cw, cap_h, f, a, tw, th, e.room_x, e.room_y);
             cx += cw + cap_gap;
         }
         float tw = 0.0f, th = 0.0f;
@@ -1695,9 +2037,15 @@ EditorLayout draw_editor(const Painter& paint, float W, float H, const EditorScr
     return L;
 }
 
-// The window's key list for these keys and part.
+// The window's key list for these keys and part. `mouse`: the mouse works in
+// the window too (the game's input is held while it is open); `pad`: a
+// controller was used last, so its buttons instead. The keys move in one
+// entry (the arrow keys drawn as on a keyboard when they are the four), with
+// the mouse beside them when it works. The zoom: its keys if any are named
+// (none by default), then the wheel when the mouse works; with neither, Num -
+// and Num +, which always zoom.
 std::vector<KeyHint> editor_hints(const Keys& keys_now, uint32_t width, uint32_t height, double aspect,
-                                  const PartState& part)
+                                  const PartState& part, bool mouse = false, bool pad = false)
 {
     const auto& k = keys_now.labels;
     const auto pair = [](const std::string& a, const std::string& b) {
@@ -1721,13 +2069,553 @@ std::vector<KeyHint> editor_hints(const Keys& keys_now, uint32_t width, uint32_t
         if (!keys.empty())
             hints.push_back({std::move(keys), std::move(label), active});
     };
-    add(pair(k[kLeft], k[kRight]), "Left / right", room_x);
-    add(pair(k[kUp], k[kDown]), "Up / down", room_y);
-    add(pair(k[kZoomOut], k[kZoomIn]), zoom, true);
+    if (pad) {
+        hints.push_back({{"RS", "D-pad"}, "Move", room_x || room_y, true});
+        hints.push_back({{"LB", "RB"}, zoom, true, true});
+        hints.push_back({{"X"}, "Fit", true, true});
+        hints.push_back({{"A"}, "Set as wallpaper", true, true});
+        hints.push_back({{"B"}, "Cancel", true, true});
+        return hints;
+    }
+    KeyHint move;
+    const uint32_t* const vk = keys_now.editor;
+    if (vk[kLeft] == VK_LEFT && vk[kRight] == VK_RIGHT && vk[kUp] == VK_UP && vk[kDown] == VK_DOWN) {
+        move.keys = {kArrowKeys};
+    } else {
+        for (const int d : {kLeft, kRight, kUp, kDown}) {
+            if (!k[d].empty())
+                move.keys.push_back(k[d]);
+        }
+    }
+    if (mouse)
+        move.keys.push_back(kMouseDrag);
+    move.label = "Move";
+    move.active = room_x || room_y;
+    move.room_x = room_x;
+    move.room_y = room_y;
+    if (!move.keys.empty())
+        hints.push_back(std::move(move));
+    std::vector<std::string> zoom_keys = pair(k[kZoomOut], k[kZoomIn]);
+    if (mouse)
+        zoom_keys.push_back(kMouseWheel);
+    else if (zoom_keys.empty())
+        zoom_keys = {"Num -", "Num +"};
+    add(std::move(zoom_keys), zoom, true);
     add(pair(k[kFit], {}), "Fit", true);
-    add(pair(keys_now.gallery_name, {}), "Set as wallpaper", true);
-    add(pair(k[kCancel], {}), "Cancel", true);
+    add(pair(k[kSet], {}), "Set as wallpaper", true);
+    add(pair("Esc", k[kCancel]), "Cancel", true);
     return hints;
+}
+
+// ---------------------------------------------------- the window's mouse ----
+
+bool contains(const Box& b, double x, double y)
+{
+    return b.w > 0.0 && b.h > 0.0 && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+}
+
+// The picture's pixel under the point x, y of the window drawn as `L`: on the
+// photo, or on the phone's screen (which shows the part). False: neither.
+bool photo_point(const EditorLayout& L, double width, double height, double aspect, const PartState& s, double x,
+                 double y, double& px, double& py)
+{
+    if (!(width >= 1.0 && height >= 1.0))
+        return false;
+    if (contains(L.photo, x, y)) {
+        px = (x - L.photo.x) * width / L.photo.w;
+        py = (y - L.photo.y) * height / L.photo.h;
+        return true;
+    }
+    if (contains(L.screen, x, y)) {
+        const Box part = crop_part(width, height, aspect, s.zoom, s.x, s.y);
+        px = part.x + (x - L.screen.x) * part.w / L.screen.w;
+        py = part.y + (y - L.screen.y) * part.h / L.screen.h;
+        return true;
+    }
+    return false;
+}
+
+// Moves the part as a drag of dx, dy (the overlay's pixels) in the window
+// drawn as `L`: on the photo the outline goes with the cursor; on the phone
+// the picture does, so the part goes the other way.
+void drag_part(const EditorLayout& L, double width, double height, double aspect, PartState& s, bool on_phone,
+               double dx, double dy)
+{
+    const Box part = crop_part(width, height, aspect, s.zoom, s.x, s.y);
+    if (part.w <= 0.0 || part.h <= 0.0)
+        return;
+    double px = 0.0, py = 0.0;   // in the picture's pixels
+    if (on_phone) {
+        if (L.screen.w <= 0.0 || L.screen.h <= 0.0)
+            return;
+        px = -dx * part.w / L.screen.w;
+        py = -dy * part.h / L.screen.h;
+    } else {
+        if (L.photo.w <= 0.0 || L.photo.h <= 0.0)
+            return;
+        px = dx * width / L.photo.w;
+        py = dy * height / L.photo.h;
+    }
+    move_part(width, height, aspect, s, px / part.w, py / part.h);
+}
+
+// ------------------------------------------- holding the game's input ----
+// (1.6.0) VODKA reads the keyboard and the mouse for the game only while the
+// game's window is the one in front: each read asks GetForegroundWindow,
+// which vodka.exe calls through its import table (VODKA's larp-hle,
+// gameinput/mnk.rs and gameinput.rs; mouselook.rs holds the cursor only
+// then). While the wallpaper window is open the plugin points that entry at
+// held_foreground, which then answers "no window", as when the player has
+// switched to another one: VODKA lets go of the mouse (the cursor shows) and
+// gives the game no keys, mouse buttons or wheel. The controller is held the
+// same way, through XInputGetState (see "the controller" below). The
+// plugin's own calls, and VISE's, go through their own import tables and
+// still see the game in front. The answer is the real one again by itself
+// unless the overlay keeps asking for the hold (hold_input, each frame the
+// window is drawn), so a window that stops being drawn holds nothing.
+// Nothing is changed on disk, and the entry is put back at shutdown.
+
+using ForegroundFn = HWND(WINAPI*)();
+std::atomic<ForegroundFn> g_foreground{nullptr};        // what the entry held before
+std::atomic<ForegroundFn> g_user32_foreground{nullptr}; // user32's own
+std::atomic<uint64_t> g_hold_until{0};                  // GetTickCount64: held until then (0: not held)
+std::vector<std::pair<void**, void*>> g_hold_slots;     // the entries pointed here, and what they held
+
+HWND WINAPI held_foreground()
+{
+    const uint64_t until = g_hold_until.load(std::memory_order_relaxed);
+    if (until && GetTickCount64() < until)
+        return nullptr;
+    ForegroundFn real = g_foreground.load(std::memory_order_relaxed);
+    if (!real || real == &held_foreground)
+        real = g_user32_foreground.load(std::memory_order_relaxed);
+    return real && real != &held_foreground ? real() : nullptr;
+}
+
+// Holds the game's input for `ms` milliseconds from now.
+void hold_input(uint64_t ms)
+{
+    g_hold_until.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void let_go()
+{
+    g_hold_until.store(0, std::memory_order_relaxed);
+}
+
+// The import table entries through which `module` calls `name` of `dll`: by
+// that name, or any entry holding `now` (its address).
+std::vector<void**> import_slots(HMODULE module, const char* dll, const char* name, const void* now)
+{
+    std::vector<void**> slots;
+    auto* const base = reinterpret_cast<uint8_t*>(module);
+    if (!base)
+        return slots;
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE)
+        return slots;
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC)
+        return slots;
+    const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress || dir.Size < sizeof(IMAGE_IMPORT_DESCRIPTOR))
+        return slots;
+    for (auto* d = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); d->Name; ++d) {
+        const bool from_dll = _stricmp(reinterpret_cast<const char*>(base + d->Name), dll) == 0;
+        auto* const iat = reinterpret_cast<IMAGE_THUNK_DATA*>(base + d->FirstThunk);
+        const auto* const names =
+            d->OriginalFirstThunk ? reinterpret_cast<const IMAGE_THUNK_DATA*>(base + d->OriginalFirstThunk) : nullptr;
+        for (std::size_t i = 0; iat[i].u1.Function; ++i) {
+            bool match = now && reinterpret_cast<const void*>(iat[i].u1.Function) == now;
+            if (!match && from_dll && names && names[i].u1.AddressOfData &&
+                !IMAGE_SNAP_BY_ORDINAL(names[i].u1.Ordinal)) {
+                const auto* by_name = reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + names[i].u1.AddressOfData);
+                match = std::strcmp(reinterpret_cast<const char*>(by_name->Name), name) == 0;
+            }
+            if (match)
+                slots.push_back(reinterpret_cast<void**>(&iat[i].u1.Function));
+        }
+    }
+    return slots;
+}
+
+bool set_slot(void** slot, void* value)
+{
+    DWORD old = 0;
+    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old))
+        return false;
+    InterlockedExchangePointer(slot, value);
+    DWORD ignored = 0;
+    VirtualProtect(slot, sizeof(void*), old, &ignored);
+    return true;
+}
+
+// Puts back what the entries pointed here held (those still pointed here).
+void unhold_foreground()
+{
+    let_go();
+    for (const auto& [slot, was] : g_hold_slots) {
+        if (*slot == reinterpret_cast<void*>(&held_foreground))
+            set_slot(slot, was);
+    }
+    g_hold_slots.clear();
+}
+
+// Points `module`'s GetForegroundWindow at held_foreground: empty when done
+// (or done already), else why not.
+std::string hold_foreground(HMODULE module)
+{
+    if (!g_hold_slots.empty())
+        return {};
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    const auto real = user32 ? reinterpret_cast<ForegroundFn>(GetProcAddress(user32, "GetForegroundWindow")) : nullptr;
+    g_user32_foreground.store(real);
+    const auto slots = import_slots(module, "user32.dll", "GetForegroundWindow", reinterpret_cast<const void*>(real));
+    if (slots.empty())
+        return "it does not call GetForegroundWindow through its import table";
+    for (void** slot : slots) {
+        void* const was = *slot;
+        if (was == reinterpret_cast<void*>(&held_foreground))
+            continue;
+        if (!g_foreground.load())
+            g_foreground.store(reinterpret_cast<ForegroundFn>(was));
+        if (!set_slot(slot, reinterpret_cast<void*>(&held_foreground))) {
+            const DWORD error = GetLastError();
+            unhold_foreground();
+            return "its import table could not be written (error " + std::to_string(error) + ")";
+        }
+        g_hold_slots.emplace_back(slot, was);
+    }
+    return {};
+}
+
+// The wheel in the window: it comes to VODKA's window as messages, and VISE
+// gives plugins no mouse. A hook on the messages that window's thread takes
+// (WH_GETMESSAGE) counts the turns while the window wants them; the messages
+// go on as they were.
+std::atomic<bool> g_wheel_wanted{false};
+std::atomic<int> g_wheel{0};
+HHOOK g_wheel_hook = nullptr;
+DWORD g_wheel_thread = 0;
+
+LRESULT CALLBACK wheel_hook(int code, WPARAM wparam, LPARAM lparam)
+{
+    if (code == HC_ACTION && wparam == PM_REMOVE && g_wheel_wanted.load(std::memory_order_relaxed)) {
+        const auto* msg = reinterpret_cast<const MSG*>(lparam);
+        if (msg && msg->message == WM_MOUSEWHEEL)
+            g_wheel.fetch_add(GET_WHEEL_DELTA_WPARAM(msg->wParam), std::memory_order_relaxed);
+    }
+    return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+
+// Counts the wheel's turns in the messages `thread` takes; false: the hook
+// could not be set.
+bool follow_wheel(DWORD thread)
+{
+    if (!thread)
+        return false;
+    if (g_wheel_hook && g_wheel_thread == thread)
+        return true;
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&wheel_hook), &self);
+    HHOOK const hook = SetWindowsHookExW(WH_GETMESSAGE, &wheel_hook, self, thread);
+    if (!hook)
+        return false;
+    if (g_wheel_hook)
+        UnhookWindowsHookEx(g_wheel_hook);
+    g_wheel_hook = hook;
+    g_wheel_thread = thread;
+    return true;
+}
+
+void stop_wheel()
+{
+    g_wheel_wanted.store(false);
+    if (g_wheel_hook)
+        UnhookWindowsHookEx(g_wheel_hook);
+    g_wheel_hook = nullptr;
+    g_wheel_thread = 0;
+}
+
+// ------------------------------------------------------- the controller ----
+// (1.6.0) VODKA reads a controller through XInputGetState, which vodka.exe
+// calls through its import table (into VISE's stand-in xinput1_4.dll, and on
+// to Windows'): its Host source asks about every slot with a controller at
+// each poll and takes the whole state (larp-hle gameinput.rs; a slot without
+// one only once a second, on a thread of its own, as asking about it is
+// slow). The plugin points that entry at held_xinput, which asks what the
+// entry held before and, while the game's input is held (the wallpaper
+// window open), answers with nothing down; while the card offers the window,
+// without the right stick's click (g_take_buttons). The packet number goes up
+// at each change of what is kept, so a reader that skips an unchanged packet
+// sees it. VODKA's answers also tell the plugin which slots have a
+// controller and whether one was used last (g_pad_mode); the plugin reads
+// the controller itself through what the entry held (VISE's stand-in: VISE's
+// menu keeps its buttons from it too). Nothing is changed on disk, and the
+// entry is put back at shutdown. An Xbox controller (any XInput one) comes
+// this way. A DualShock 4 or DualSense VODKA reads itself over HID
+// (playstation.rs): such a pad goes on reaching the game while the window is
+// open, and does not work the window.
+// With SDL3.dll beside vodka.exe (newer launchers install it), VODKA reads
+// every controller through SDL (gameinput.rs host(), sdl.rs) and never asks
+// the entry: the plugin can't keep a controller from the game then, so the
+// window and the card take none (pad_live). VISE's menu opens with LB + D-pad
+// Right (and its own pair, RB + D-pad Left by default) and reads the
+// controller past the stand-in; while it is open the stand-in keeps the
+// D-pad, A, B and X from everyone but it (vise_xinput_get_suppress_mask), so
+// the window leaves the controller alone until it closes, and takes what is
+// still down then as held from before (the B or A that closed it). A ViceHook
+// mod's blockGameInput keeps buttons through the stand-in's other mask, which
+// has no getter: B closing such a mod's menu over the window would close the
+// window too (no mod of the user's does that, 2026-12-19).
+
+using XInputFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
+std::atomic<XInputFn> g_xinput{nullptr};               // what the entry held before
+std::vector<std::pair<void**, void*>> g_pad_slots;     // the entries pointed here, and what they held
+std::atomic<uint64_t> g_take_until{0};                 // GetTickCount64: buttons kept from the game until then
+std::atomic<WORD> g_take_buttons{0};                   // which
+std::atomic<bool> g_pad_seen[XUSER_MAX_COUNT];         // the slot had a controller at VODKA's last ask
+std::atomic<uint32_t> g_pad_was[XUSER_MAX_COUNT];      // what it showed used then (pad_bits)
+std::atomic<WORD> g_take_held[XUSER_MAX_COUNT];        // taken buttons not let go since (still kept)
+std::atomic<uint64_t> g_pad_asked{0};                  // GetTickCount64 at VODKA's last ask (0: none yet)
+using MaskFn = uint32_t(__cdecl*)();
+std::atomic<MaskFn> g_pad_mask{nullptr};               // VISE's stand-in: the buttons its menu keeps
+std::atomic<bool> g_pad_ok{false};                     // the entry points at held_xinput
+std::atomic<int> g_pad_mode{0};                        // 1: a controller was used last; 0: the keyboard or mouse
+std::atomic<uint32_t> g_pad_kept{0};                   // what the last answer kept from the game
+std::atomic<uint32_t> g_pad_epoch{0};                  // added to the packet number
+constexpr uint32_t kKeepAll = 0x10000;
+
+// What of a controller's state shows it used: its buttons down, and a bit
+// each (16 up) for a stick or trigger pushed well past rest.
+uint32_t pad_bits(const XINPUT_GAMEPAD& g)
+{
+    const auto past = [](SHORT x, SHORT y) { return std::hypot(double(x), double(y)) > kStickUsed; };
+    return g.wButtons | (past(g.sThumbLX, g.sThumbLY) ? 1u << 16 : 0u) |
+           (past(g.sThumbRX, g.sThumbRY) ? 1u << 17 : 0u) | (g.bLeftTrigger > kTriggerUsed ? 1u << 18 : 0u) |
+           (g.bRightTrigger > kTriggerUsed ? 1u << 19 : 0u);
+}
+
+// Whether a controller was used since VODKA's last ask: a button gone down,
+// or a stick or trigger gone past rest. One that rests pushed (a pedal, a
+// throttle) counts once, not at every ask.
+bool pad_used(uint32_t now, uint32_t was)
+{
+    return (now & ~was) != 0;
+}
+
+DWORD WINAPI held_xinput(DWORD index, XINPUT_STATE* state)
+{
+    const XInputFn real = g_xinput.load(std::memory_order_relaxed);
+    if (!real || real == &held_xinput)
+        return ERROR_DEVICE_NOT_CONNECTED;
+    const DWORD result = real(index, state);
+    const bool ok = result == ERROR_SUCCESS && state;
+    const uint64_t now = GetTickCount64();
+    g_pad_asked.store(now, std::memory_order_relaxed);
+    WORD latched = 0;
+    const WORD take = now < g_take_until.load(std::memory_order_relaxed) ? g_take_buttons.load(std::memory_order_relaxed)
+                                                                        : WORD{0};
+    if (index < XUSER_MAX_COUNT) {
+        g_pad_seen[index].store(ok, std::memory_order_relaxed);
+        if (ok) {
+            const uint32_t bits = pad_bits(state->Gamepad);
+            if (pad_used(bits, g_pad_was[index].exchange(bits, std::memory_order_relaxed)))
+                g_pad_mode.store(1, std::memory_order_relaxed);
+            // A button taken while down stays taken until let go, also once
+            // the card that took it is gone.
+            const WORD down = state->Gamepad.wButtons;
+            latched = static_cast<WORD>((g_take_held[index].load(std::memory_order_relaxed) | (take & down)) & down);
+            g_take_held[index].store(latched, std::memory_order_relaxed);
+        }
+    }
+    if (!ok)
+        return result;
+    const uint64_t held = g_hold_until.load(std::memory_order_relaxed);
+    uint32_t kept = 0;
+    if (held && now < held)
+        kept = kKeepAll;
+    else
+        kept = static_cast<WORD>(take | latched);
+    if (kept == kKeepAll)
+        state->Gamepad = XINPUT_GAMEPAD{};
+    else if (kept)
+        state->Gamepad.wButtons = static_cast<WORD>(state->Gamepad.wButtons & ~kept);
+    if (g_pad_kept.exchange(kept, std::memory_order_relaxed) != kept)
+        g_pad_epoch.fetch_add(1, std::memory_order_relaxed);
+    state->dwPacketNumber += g_pad_epoch.load(std::memory_order_relaxed);
+    return result;
+}
+
+// Keeps `buttons` from the game for `ms` milliseconds from now.
+void take_buttons(WORD buttons, uint64_t ms)
+{
+    g_take_buttons.store(buttons, std::memory_order_relaxed);
+    g_take_until.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+// Puts back what the entries pointed here held (those still pointed here).
+void unhold_pad()
+{
+    g_pad_ok.store(false);
+    g_take_until.store(0);
+    g_pad_mask.store(nullptr);
+    for (const auto& [slot, was] : g_pad_slots) {
+        if (*slot == reinterpret_cast<void*>(&held_xinput))
+            set_slot(slot, was);
+    }
+    g_pad_slots.clear();
+}
+
+// Points `module`'s XInputGetState (xinput1_4.dll) at held_xinput: empty when
+// done (or done already), else why not.
+std::string hold_pad(HMODULE module)
+{
+    if (!g_pad_slots.empty())
+        return {};
+    HMODULE xinput = GetModuleHandleW(L"xinput1_4.dll");
+    const auto now = xinput ? reinterpret_cast<XInputFn>(GetProcAddress(xinput, "XInputGetState")) : nullptr;
+    const auto slots = import_slots(module, "xinput1_4.dll", "XInputGetState", reinterpret_cast<const void*>(now));
+    if (slots.empty())
+        return "it does not call XInputGetState (xinput1_4.dll) through its import table";
+    for (void** slot : slots) {
+        void* const was = *slot;
+        if (was == reinterpret_cast<void*>(&held_xinput))
+            continue;
+        if (!g_xinput.load())
+            g_xinput.store(reinterpret_cast<XInputFn>(was));
+        if (!set_slot(slot, reinterpret_cast<void*>(&held_xinput))) {
+            const DWORD error = GetLastError();
+            unhold_pad();
+            return "its import table could not be written (error " + std::to_string(error) + ")";
+        }
+        g_pad_slots.emplace_back(slot, was);
+    }
+    // VISE's stand-in tells which buttons its menu keeps (none: closed).
+    g_pad_mask.store(xinput ? reinterpret_cast<MaskFn>(GetProcAddress(xinput, "vise_xinput_get_suppress_mask"))
+                            : nullptr);
+    g_pad_ok.store(!g_pad_slots.empty());
+    return {};
+}
+
+// Whether VODKA reads its controllers through the entry pointed here (asked
+// lately): only then is a controller kept from the game while the window is
+// open, so only then do the window and the card take one.
+bool pad_live()
+{
+    if (!g_pad_ok.load(std::memory_order_relaxed))
+        return false;
+    const uint64_t asked = g_pad_asked.load(std::memory_order_relaxed);
+    return asked && GetTickCount64() - asked < kPadAskedMs;
+}
+
+// Whether VISE's menu has the controller now (its buttons kept from all else).
+bool pad_taken_by_vise()
+{
+    const MaskFn mask = g_pad_mask.load(std::memory_order_relaxed);
+    return mask && (mask() & 0xFFFFu) != 0;
+}
+
+// The controllers, as the window reads them (all of them as one).
+struct PadRead {
+    bool any = false;            // a controller is there
+    WORD buttons = 0;
+    double x = 0.0, y = 0.0;     // the right stick past its dead zone, -1..1 (y: up)
+    bool held = false;           // one of the window's buttons down, or the right stick pushed
+};
+
+// A stick past `dead`, scaled to 0..1 from there (round: a diagonal is no
+// faster).
+void stick_past(SHORT sx, SHORT sy, int dead, double& x, double& y)
+{
+    const double fx = sx, fy = sy, m = std::hypot(fx, fy);
+    x = y = 0.0;
+    if (m <= dead)
+        return;
+    const double out = (std::min(m, 32767.0) - dead) / (32767.0 - dead);
+    x = fx / m * out;
+    y = fy / m * out;
+}
+
+// What the controllers have down now (the slots VODKA found one in).
+PadRead read_pads()
+{
+    PadRead pad;
+    const XInputFn real = g_xinput.load(std::memory_order_relaxed);
+    if (!g_pad_ok.load(std::memory_order_relaxed) || !real || real == &held_xinput)
+        return pad;
+    for (DWORD i = 0; i < XUSER_MAX_COUNT; ++i) {
+        if (!g_pad_seen[i].load(std::memory_order_relaxed))
+            continue;
+        XINPUT_STATE state{};
+        if (real(i, &state) != ERROR_SUCCESS)
+            continue;
+        const XINPUT_GAMEPAD& g = state.Gamepad;
+        pad.any = true;
+        pad.buttons = static_cast<WORD>(pad.buttons | g.wButtons);
+        double x = 0.0, y = 0.0;
+        stick_past(g.sThumbRX, g.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE, x, y);
+        if (x * x + y * y > pad.x * pad.x + pad.y * pad.y) {
+            pad.x = x;
+            pad.y = y;
+        }
+        // The left stick and the triggers don't work the window: one resting
+        // a little pushed must not hold the game at every close.
+        if ((g.wButtons & kPadWindow) || x != 0.0 || y != 0.0)
+            pad.held = true;
+    }
+    return pad;
+}
+
+// What the card and the window keep between frames of reading the controller.
+struct PadFrames {
+    WORD was = 0;               // the buttons at the last read
+    bool blocked = false;       // VISE's menu had the controller then
+    WORD ignore = 0;            // down from before: they move nothing until let go
+    bool stick_ignore = false;  // the right stick pushed from before: it moves nothing until back
+    bool stick_pushed = false;  // the right stick well pushed at the last read
+};
+
+// One frame's read of the controllers (`pad`, from read_pads), for the card
+// or the window: the buttons that went down since the last read (`pressed`),
+// and what may move the part (returned). Unless `fresh` (read at the frame
+// right before, and the window not just opened), what is down is taken as
+// held from before: no press, and it moves nothing until let go (the right
+// stick: until back at rest), so a D-pad held to go through the photos, or
+// the B that closed VISE's menu, does nothing in the window. While `blocked`
+// (VISE's menu has the controller) nothing at all. `used`: a press, or the
+// right stick gone well past rest (the controller's buttons shown).
+PadRead pad_frame(PadFrames& f, PadRead pad, bool fresh, bool blocked, WORD& pressed, bool& used)
+{
+    fresh = fresh && !f.blocked;
+    const WORD was = fresh ? f.was : pad.buttons;
+    pressed = blocked ? WORD{0} : static_cast<WORD>(pad.buttons & ~was);
+    f.was = pad.buttons;
+    f.blocked = blocked;
+    const bool stick = pad.x != 0.0 || pad.y != 0.0;
+    if (!fresh) {
+        f.ignore = pad.buttons;
+        f.stick_ignore = stick;
+    }
+    f.ignore = static_cast<WORD>(f.ignore & pad.buttons);
+    if (!stick)
+        f.stick_ignore = false;
+    const bool pushed = std::hypot(pad.x, pad.y) > 0.4;
+    used = !blocked && (pressed != 0 || (pushed && !f.stick_pushed && !f.stick_ignore));
+    f.stick_pushed = pushed;
+    if (blocked)
+        return PadRead{};
+    pad.buttons = static_cast<WORD>(pad.buttons & ~f.ignore);
+    if (f.stick_ignore)
+        pad.x = pad.y = 0.0;
+    return pad;
+}
+
+// The keyboard or the mouse used: the window and the card show keys again.
+void kbm_used()
+{
+    g_pad_mode.store(0, std::memory_order_relaxed);
 }
 
 } // namespace
@@ -1913,8 +2801,9 @@ bool read_gallery(uint64_t base, GalleryView& view)
 // What the key card shows (drawn on VISE's overlay thread).
 struct HudState {
     bool phone_open = false;
-    bool picture = false;        // a photo is open in the Gallery
-    std::string key = "P";
+    bool picture = false;        // a photo is open in the Gallery, and a key or the controller opens the window
+    std::string key = "P";       // the key that does ("": none)
+    bool pad = false;            // the controller's right stick click does too
     std::string message;         // what P did, for a moment
     uint64_t message_until = 0;  // GetTickCount64
 };
@@ -2196,7 +3085,10 @@ struct Plugin {
     std::shared_ptr<const Keys> keys;
     FILETIME settings_written{};
     double next_settings = 0.0;
-    // Keys, counted on the game window's thread.
+    // Keys, counted on the game window's thread, and the controller's
+    // buttons, counted on VISE's overlay thread.
+    std::atomic<int> key_open{0};   // the wallpaper window wanted: gallery_key
+    std::atomic<int> pad_open{0};   // the same: the controller's right stick click
     std::atomic<int> key_set{0};
     std::atomic<int> key_cancel{0};
     std::atomic<int> key_fit{0};
@@ -2227,6 +3119,26 @@ struct Plugin {
     bool held[kHeldKeys] = {};
     double held_since[kHeldKeys] = {};
     LARGE_INTEGER last_frame{};
+
+    // The game's input, held while the window is open (see "holding the
+    // game's input"): set up the first time the window opens.
+    bool hold_tried = false;              // the tick's own
+    int pad_said = 0;                     // the tick's: 1 said a controller works the window, 2 that it can't
+    std::atomic<bool> holding{false};
+    // The mouse in the window, the overlay thread's own.
+    EditorLayout layout;                  // where the window's parts were drawn last
+    bool button_down = true;              // the button at the last frame (a press needs a let-go first)
+    int drag = 0;                         // 0: none; 1: on the photo; 2: on the phone
+    double mouse_x = 0.0, mouse_y = 0.0;  // the cursor at the last frame, in the overlay's pixels
+    bool mouse_seen = false;              // the cursor was known at the last frame
+    bool was_drawn = false;               // the window was drawn at the last frame
+    uint64_t release_until = 0;           // closed: held while its keys are, up to then (GetTickCount64)
+    // The controller, the overlay thread's own (see "the controller").
+    uint64_t frame = 0;                   // on_hud's calls
+    uint64_t pad_frame = ~0ull;           // the frame the controller was read at last
+    PadFrames pad_frames;                 // what that read left (pad_frame())
+    bool held_fresh = false;              // the window just opened: keys down then move nothing until let go
+    bool key_ignore[kHeldKeys] = {};      // such keys
 };
 
 Plugin* g_plugin = nullptr;
@@ -2838,6 +3750,45 @@ void set_from_gallery(Plugin& p)
 
 // ------------------------------------------------- the wallpaper window ----
 
+// The window of this process in front: the game's (the plugin's own view, not
+// the answer vodka.exe gets while the window is open). Null: another one is.
+HWND game_window()
+{
+    const HWND window = GetForegroundWindow();
+    DWORD process = 0;
+    return window && GetWindowThreadProcessId(window, &process) && process == GetCurrentProcessId() ? window
+                                                                                                    : nullptr;
+}
+
+// The window opened: the game's input is held while it is open (set up the
+// first time), and the wheel followed.
+void start_holding(Plugin& p)
+{
+    if (!p.hold_tried) {
+        p.hold_tried = true;
+        wchar_t path[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, path, MAX_PATH);
+        const std::string exe = utf8(PathFindFileNameW(path));
+        const std::string why = hold_foreground(GetModuleHandleW(nullptr));
+        p.holding.store(why.empty());
+        if (why.empty())
+            log(VISE_LOG_INFO, "while the wallpaper window is open the game gets no keys or mouse (the plugin "
+                               "answers " + exe + "'s GetForegroundWindow)");
+        else
+            log(VISE_LOG_WARN, "the game sees the wallpaper window's keys and mouse: " + exe + " " + why);
+    }
+    g_wheel.store(0);
+    if (!p.holding.load())
+        return;
+    g_wheel_wanted.store(true);
+    if (const HWND window = game_window()) {
+        const DWORD thread = GetWindowThreadProcessId(window, nullptr);
+        if (thread != g_wheel_thread && !follow_wheel(thread))
+            log(VISE_LOG_WARN, "the wallpaper window can't follow the mouse wheel (Windows set no hook on the game "
+                               "window's thread, error " + std::to_string(GetLastError()) + ")");
+    }
+}
+
 void close_editor(Plugin& p, const char* why)
 {
     if (!p.editor_open)
@@ -2850,12 +3801,14 @@ void close_editor(Plugin& p, const char* why)
     }
     p.editor_open = false;
     p.editing.store(false);
+    g_wheel_wanted.store(false);
     ++p.preview_serial;   // its photo, still being read, is no longer wanted
-    log(VISE_LOG_DEBUG, std::string("wallpaper window closed (") + why + ")");
+    log(VISE_LOG_INFO, std::string("wallpaper window closed (") + why + ")");
 }
 
-// P with one of the player's photos open in the Gallery: the window, on it.
-void open_editor(Plugin& p)
+// P (or the controller's right stick click) with one of the player's photos
+// open in the Gallery: the window, on it. `by`: what opened it, for the log.
+void open_editor(Plugin& p, const std::string& by)
 {
     const auto photo = gallery_photo(p);
     if (!photo)
@@ -2892,7 +3845,8 @@ void open_editor(Plugin& p)
     p.editor_open = true;
     p.editor_away = 0;
     p.editing.store(true);
-    log(VISE_LOG_INFO, "wallpaper window: photo " + utf8(photo->name));
+    start_holding(p);
+    log(VISE_LOG_INFO, "wallpaper window: photo " + utf8(photo->name) + " (opened with " + by + ")");
 }
 
 // P in the window: its photo and part become the wallpaper.
@@ -2939,17 +3893,22 @@ void take_preview(Plugin& p)
 // P, the window's cancel and fit keys, and the window's photo.
 void editor_keys(Plugin& p)
 {
-    const int set = p.key_set.exchange(0), cancel = p.key_cancel.exchange(0), fit = p.key_fit.exchange(0);
-    if (set) {
-        if (p.editor_open)
-            apply_editor(p);
-        else if (p.base && p.view.picture())
-            p.can_edit ? open_editor(p) : set_from_gallery(p);
+    const int open = p.key_open.exchange(0), pad_open = p.pad_open.exchange(0), set = p.key_set.exchange(0),
+              cancel = p.key_cancel.exchange(0), fit = p.key_fit.exchange(0);
+    if ((open || pad_open) && !p.editor_open && p.base && p.view.picture()) {
+        if (p.can_edit)
+            open_editor(p, open ? keys_now(p)->gallery_name : std::string("the controller's right stick"));
+        else
+            set_from_gallery(p);
     }
     if (!p.editor_open)
         return;
     if (cancel) {
         close_editor(p, "cancelled");
+        return;
+    }
+    if (set) {
+        apply_editor(p);
         return;
     }
     if (fit) {
@@ -2996,28 +3955,51 @@ void watch_phone(Plugin& p)
         }
     }
     const auto keys = keys_now(p);
+    const bool key = keys->gallery && p.have_key, pad = pad_live();
+    // With a photo open: whether a controller can work the window (VODKA may
+    // read controllers through SDL3.dll, past the plugin), once, and again
+    // only should that change.
+    if (p.can_edit && p.base && view.picture() && g_pad_ok.load() && p.pad_said != (pad ? 1 : 2)) {
+        p.pad_said = pad ? 1 : 2;
+        if (pad)
+            log(VISE_LOG_INFO, "a controller works the wallpaper window: VODKA reads controllers through "
+                               "XInputGetState, so the game gets none of one while the window is open");
+        else
+            log(VISE_LOG_INFO, std::string("a controller can't work the wallpaper window: VODKA doesn't read "
+                                           "controllers through XInputGetState") +
+                                   (GetModuleHandleW(L"SDL3.dll") ? " (it reads them through SDL3.dll)" : "") +
+                                   ", so the plugin can't keep one from the game; keys and the mouse work it");
+    }
     std::lock_guard<std::mutex> lock(p.hud_mutex);
     p.hud.phone_open = p.phone_open;
-    p.hud.picture = p.base && keys->gallery && p.have_key && view.picture();
-    p.hud.key = keys->gallery_name;
+    p.hud.picture = p.base && view.picture() && (key || pad);
+    p.hud.key = key ? keys->gallery_name : std::string();
+    p.hud.pad = pad;
 }
 
-// Counts the keys of ours (the game window's thread: no game calls here). The
-// keys that move the part are polled while they are held (on_hud).
+// Counts the keys of ours (the game window's thread: no game calls here):
+// gallery_key opens the window; in it, Esc and the window's keys. The keys
+// that move the part are polled while they are held (on_hud). Any key makes
+// the window and the card show keys again (not a controller's buttons).
 void VISE_CALL on_key(void* user, uint32_t vk, int32_t down, uint32_t modifiers)
 {
     auto* p = static_cast<Plugin*>(user);
-    if (!p || !down || (modifiers & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT | VISE_KEY_MOD_REPEAT)))
+    if (!p || !down)
+        return;
+    if (!(modifiers & VISE_KEY_MOD_REPEAT))
+        kbm_used();
+    if (modifiers & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT | VISE_KEY_MOD_REPEAT))
         return;
     const auto keys = keys_now(*p);
-    if (is_key(vk, keys->gallery)) {
-        p->key_set.fetch_add(1);
+    if (!p->editing.load()) {
+        if (is_key(vk, keys->gallery))
+            p->key_open.fetch_add(1);
         return;
     }
-    if (!p->editing.load())
-        return;
-    if (is_key(vk, keys->editor[kCancel]))
+    if (vk == VK_ESCAPE || is_key(vk, keys->editor[kCancel]))
         p->key_cancel.fetch_add(1);
+    else if (is_key(vk, keys->editor[kSet]))
+        p->key_set.fetch_add(1);
     else if (is_key(vk, keys->editor[kFit]))
         p->key_fit.fetch_add(1);
 }
@@ -3025,9 +4007,7 @@ void VISE_CALL on_key(void* user, uint32_t vk, int32_t down, uint32_t modifiers)
 // Whether the game's window has the keyboard (keys typed elsewhere do nothing).
 bool game_focused()
 {
-    const HWND window = GetForegroundWindow();
-    DWORD process = 0;
-    return window && GetWindowThreadProcessId(window, &process) && process == GetCurrentProcessId();
+    return game_window() != nullptr;
 }
 
 bool held_down(uint32_t vk)
@@ -3039,9 +4019,120 @@ bool held_down(uint32_t vk)
     return vk >= '0' && vk <= '9' && GetAsyncKeyState(static_cast<int>(VK_NUMPAD0 + (vk - '0'))) < 0;
 }
 
+// Whether a key, mouse button or controller button the window uses is held
+// (or a stick pushed): once it closes, the game's input stays held until they
+// are let go (else VODKA would take one still down for a press, such as the
+// left button for the game's attack, or A in the Gallery).
+bool window_input_held(const Keys& keys)
+{
+    for (const int vk : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_ADD, VK_SUBTRACT, VK_ESCAPE}) {
+        if (GetAsyncKeyState(vk) < 0)
+            return true;
+    }
+    if (held_down(keys.gallery))
+        return true;
+    for (const uint32_t vk : keys.editor) {
+        if (held_down(vk))
+            return true;
+    }
+    return read_pads().held;
+}
+
+// The controllers now, for a frame of the card or the window (the overlay
+// thread; see pad_frame): the buttons that went down since the last frame,
+// and what may move the part. `restart`: the window just opened (what is down
+// is held from before). A press or a push of the right stick makes the
+// window and the card show the controller's buttons.
+PadRead read_pad_frame(Plugin& p, WORD& pressed, bool restart = false)
+{
+    bool used = false;
+    const PadRead pad = pad_frame(p.pad_frames, read_pads(), !restart && p.pad_frame + 1 == p.frame,
+                                  pad_taken_by_vise(), pressed, used);
+    p.pad_frame = p.frame;
+    if (used)
+        g_pad_mode.store(1, std::memory_order_relaxed);
+    return pad;
+}
+
+// The primary mouse button (the right one when the buttons are swapped).
+bool primary_button_down()
+{
+    return GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) < 0;
+}
+
+// Where the cursor is, in the overlay's pixels (W x H, drawn over `window`'s
+// client area). False: it can't be told.
+bool cursor_at(HWND window, float W, float H, double& x, double& y)
+{
+    POINT at{};
+    RECT client{};
+    if (!GetCursorPos(&at) || !ScreenToClient(window, &at) || !GetClientRect(window, &client) ||
+        client.right <= 0 || client.bottom <= 0 || !(W > 0.0f && H > 0.0f))
+        return false;
+    x = at.x * static_cast<double>(W) / client.right;
+    y = at.y * static_cast<double>(H) / client.bottom;
+    return true;
+}
+
+// Whether Windows shows no cursor now (VODKA hides it over the game until the
+// mouse moves after letting go of it).
+bool cursor_hidden()
+{
+    CURSORINFO info{};
+    info.cbSize = sizeof info;
+    return GetCursorInfo(&info) && (!(info.flags & CURSOR_SHOWING) || !info.hCursor);
+}
+
+// The mouse moves and zooms the part (the overlay thread, under editor_mutex;
+// only while the game's input is held, else VODKA keeps the cursor for the
+// game's camera). A drag that starts on the photo moves the outline with the
+// cursor, one on the phone moves the picture under its screen; the wheel
+// zooms about the point under the cursor, or the part's middle elsewhere.
+void move_with_mouse(Plugin& p, Editor& e, float W, float H)
+{
+    const int wheel = g_wheel.exchange(0, std::memory_order_relaxed);
+    const HWND window = game_window();
+    double x = 0.0, y = 0.0;
+    if (!window || !cursor_at(window, W, H, x, y)) {
+        // Another window in front: a click that brings the game back is no press.
+        p.drag = 0;
+        p.button_down = true;
+        p.mouse_seen = false;
+        return;
+    }
+    const bool down = primary_button_down();
+    const bool pressed = down && !p.button_down;
+    p.button_down = down;
+    if (pressed || wheel || (p.mouse_seen && std::hypot(x - p.mouse_x, y - p.mouse_y) > 3.0))
+        kbm_used();
+    const bool known = e.width && e.height;
+    const double aspect = p.settings.aspect;
+    const EditorLayout& L = p.layout;
+    if (!down) {
+        p.drag = 0;
+    } else if (p.drag && known && p.mouse_seen) {
+        drag_part(L, e.width, e.height, aspect, e.part, p.drag == 2, x - p.mouse_x, y - p.mouse_y);
+    } else if (pressed && known) {
+        p.drag = contains(L.photo, x, y) ? 1 : contains(L.screen, x, y) ? 2 : 0;
+    }
+    p.mouse_x = x;
+    p.mouse_y = y;
+    p.mouse_seen = true;
+    if (wheel && known) {
+        const double factor = std::pow(kWheelZoom, wheel / static_cast<double>(WHEEL_DELTA));
+        double px = 0.0, py = 0.0;
+        if (photo_point(L, e.width, e.height, aspect, e.part, x, y, px, py))
+            zoom_part_at(e.width, e.height, aspect, e.part, factor, px, py);
+        else
+            zoom_part(e.width, e.height, aspect, e.part, factor);
+    }
+}
+
 // The keys held move the part (the overlay thread, under editor_mutex): a
-// press moves it a step; held past a moment, it moves on steadily.
-void move_with_keys(Plugin& p, Editor& e, double dt)
+// press moves it a step; held past a moment, it moves on steadily. So do the
+// controller's D-pad, LB and RB; its right stick moves the part as far as it
+// is pushed.
+void move_with_keys(Plugin& p, Editor& e, double dt, const PadRead& pad)
 {
     const auto keys_held = keys_now(p);
     const auto& keys = keys_held->editor;
@@ -3054,6 +4145,24 @@ void move_with_keys(Plugin& p, Editor& e, double dt)
         now[kHeldOut] = held_down(keys[kZoomOut]) || GetAsyncKeyState(VK_SUBTRACT) < 0;
         now[kHeldIn] = held_down(keys[kZoomIn]) || GetAsyncKeyState(VK_ADD) < 0;
     }
+    // Keys down when the window opened (an arrow held to go through the
+    // photos) move nothing until let go. The controller's: pad_frame.
+    for (int k = 0; k < kHeldKeys; ++k) {
+        if (p.held_fresh)
+            p.key_ignore[k] = now[k];
+        else if (!now[k])
+            p.key_ignore[k] = false;
+        if (p.key_ignore[k])
+            now[k] = false;
+    }
+    p.held_fresh = false;
+    const auto button = [&pad](WORD b) { return (pad.buttons & b) != 0; };
+    now[kHeldLeft] = now[kHeldLeft] || button(XINPUT_GAMEPAD_DPAD_LEFT);
+    now[kHeldRight] = now[kHeldRight] || button(XINPUT_GAMEPAD_DPAD_RIGHT);
+    now[kHeldUp] = now[kHeldUp] || button(XINPUT_GAMEPAD_DPAD_UP);
+    now[kHeldDown] = now[kHeldDown] || button(XINPUT_GAMEPAD_DPAD_DOWN);
+    now[kHeldOut] = now[kHeldOut] || button(kPadZoomOut);
+    now[kHeldIn] = now[kHeldIn] || button(kPadZoomIn);
     LARGE_INTEGER count{}, freq{};
     QueryPerformanceCounter(&count);
     QueryPerformanceFrequency(&freq);
@@ -3076,8 +4185,13 @@ void move_with_keys(Plugin& p, Editor& e, double dt)
     const double move_step = 0.015, move_speed = 0.9;
     const double zoom_step = std::log(1.015), zoom_speed = std::log(1.8);
     const auto by = [&](int k, double step, double speed) { return amount[k] < 0.0 ? step : amount[k] * speed; };
-    const double mx = by(kHeldRight, move_step, move_speed) - by(kHeldLeft, move_step, move_speed);
-    const double my = by(kHeldDown, move_step, move_speed) - by(kHeldUp, move_step, move_speed);
+    double mx = by(kHeldRight, move_step, move_speed) - by(kHeldLeft, move_step, move_speed);
+    double my = by(kHeldDown, move_step, move_speed) - by(kHeldUp, move_step, move_speed);
+    // The right stick: as fast as a key held when pushed all the way, and
+    // slower near the middle (by the square of how far), for fine moves.
+    const double push = std::hypot(pad.x, pad.y);
+    mx += pad.x * push * move_speed * dt;
+    my -= pad.y * push * move_speed * dt;
     const double zoom = by(kHeldIn, zoom_step, zoom_speed) - by(kHeldOut, zoom_step, zoom_speed);
     const double aspect = p.settings.aspect;
     if (zoom != 0.0)
@@ -3095,6 +4209,8 @@ bool draw_window(Plugin& p, const vise_draw_api_v1* draw)
     uint64_t up_serial = 0;
     EditorScreen screen;
     uint64_t serial = 0;
+    const float W = draw->viewport_width, H = draw->viewport_height;
+    const bool holding = p.holding.load();
     {
         std::lock_guard<std::mutex> lock(p.editor_mutex);
         Editor& e = p.editor;
@@ -3102,6 +4218,15 @@ bool draw_window(Plugin& p, const vise_draw_api_v1* draw)
             for (auto& h : p.held)
                 h = false;
         } else {
+            const bool opened = !p.was_drawn;
+            if (opened) {
+                // Just opened: a button held from before is no press, nor
+                // does a key held from before move the part.
+                p.button_down = true;
+                p.drag = 0;
+                p.mouse_seen = false;
+                p.held_fresh = true;
+            }
             LARGE_INTEGER count{}, freq{};
             QueryPerformanceCounter(&count);
             QueryPerformanceFrequency(&freq);
@@ -3110,7 +4235,19 @@ bool draw_window(Plugin& p, const vise_draw_api_v1* draw)
                             : 0.0;
             dt = std::clamp(dt, 0.0, 0.1);
             p.last_frame = count;
-            move_with_keys(p, e, dt);
+            // The controller (only while VODKA reads it through the plugin, and
+            // the game's window is in front, as the keys).
+            WORD pressed = 0;
+            const PadRead pad = pad_live() && game_focused() ? read_pad_frame(p, pressed, opened) : PadRead{};
+            if (pressed & kPadSet)
+                p.key_set.fetch_add(1);
+            if (pressed & kPadCancel)
+                p.key_cancel.fetch_add(1);
+            if (pressed & kPadFit)
+                p.key_fit.fetch_add(1);
+            move_with_keys(p, e, dt, pad);
+            if (holding)
+                move_with_mouse(p, e, W, H);
             if (!e.pixels.empty()) {
                 upload.swap(e.pixels);
                 up_w = e.pixels_w;
@@ -3124,6 +4261,29 @@ bool draw_window(Plugin& p, const vise_draw_api_v1* draw)
             screen.aspect = p.settings.aspect;
             screen.part = e.part;
             screen.note = e.note;
+        }
+    }
+    // The game's input (see "holding the game's input" and "the
+    // controller"): held a while past each frame the window is drawn; once
+    // it closes, until the keys and buttons it uses are let go.
+    const bool held = holding || pad_live();
+    if (serial) {
+        p.was_drawn = true;
+        p.release_until = 0;
+        if (held)
+            hold_input(kHoldMs);
+    } else {
+        if (p.was_drawn) {
+            p.was_drawn = false;
+            p.release_until = GetTickCount64() + kReleaseMs;
+        }
+        if (p.release_until) {
+            if (held && GetTickCount64() < p.release_until && window_input_held(*keys_now(p))) {
+                hold_input(100);
+            } else {
+                p.release_until = 0;
+                let_go();
+            }
         }
     }
     const UiBridge& b = p.bridge;
@@ -3158,9 +4318,10 @@ bool draw_window(Plugin& p, const vise_draw_api_v1* draw)
     const bool photo_ready = p.canvas && p.canvas_serial == serial;
     if (!photo_ready && screen.note.empty() && p.canvas_failed.load() && screen.width)
         screen.note = "The photo can't be shown (VISE has no room); the outline still works";
-    screen.keys = editor_hints(*keys_now(p), screen.width, screen.height, screen.aspect, screen.part);
+    const bool pad_shown = pad_live() && g_pad_mode.load(std::memory_order_relaxed) == 1;
+    screen.keys = editor_hints(*keys_now(p), screen.width, screen.height, screen.aspect, screen.part, holding,
+                               pad_shown);
 
-    const float W = draw->viewport_width, H = draw->viewport_height;
     const bool px = draw->size >= offsetof(vise_draw_api_v1, measure_text_px) + sizeof(void*) &&
                     draw->draw_text_px && draw->measure_text_px;
     Painter paint;
@@ -3211,7 +4372,16 @@ bool draw_window(Plugin& p, const vise_draw_api_v1* draw)
         };
         paint.unclip = [&] { b.pop_clip_rect(b.ctx); };
     }
-    draw_editor(paint, W, H, screen);
+    // Where its parts went: where the mouse finds them at the next frame.
+    p.layout = draw_editor(paint, W, H, screen);
+    // The cursor, as a dot, when Windows shows none (VODKA hides it over the
+    // game until the mouse moves).
+    if (holding && p.mouse_seen && cursor_hidden()) {
+        const double r = std::max(4.0, p.layout.font * 0.32);
+        const Box dot{p.mouse_x - r, p.mouse_y - r, 2.0 * r, 2.0 * r};
+        paint.fill(dot, {1.0f, 1.0f, 1.0f, 0.95f}, static_cast<float>(r));
+        paint.outline(dot, {0.0f, 0.0f, 0.0f, 0.8f}, static_cast<float>(r), std::max(1.0f, static_cast<float>(r) * 0.25f));
+    }
     return true;
 }
 
@@ -3222,6 +4392,7 @@ void VISE_CALL on_hud(void* user, const vise_draw_api_v1* draw)
     auto* p = static_cast<Plugin*>(user);
     if (!p || !draw || !draw->draw_rect || !draw->draw_rect_outline)
         return;
+    ++p->frame;
     if (p->can_edit && draw_window(*p, draw))
         return;
     HudState h;
@@ -3231,11 +4402,22 @@ void VISE_CALL on_hud(void* user, const vise_draw_api_v1* draw)
             return;
         h = p->hud;
     }
+    // The controller (see "the controller"): while a photo is open, the right
+    // stick's click is kept from the game, and opens the window.
+    if (h.picture && h.pad && game_focused()) {
+        take_buttons(kPadOpen, 300);
+        WORD pressed = 0;
+        read_pad_frame(*p, pressed);
+        if (pressed & kPadOpen)
+            p->pad_open.fetch_add(1);
+    }
     const uint64_t now = GetTickCount64();
     const bool message = now < h.message_until && !h.message.empty();
-    const bool offer = h.picture && !h.key.empty();
+    const bool offer = h.picture;
     if (!message && !offer)
         return;
+    // The controller's button when one was used last (or no key opens it).
+    const bool pad_shown = h.pad && (h.key.empty() || g_pad_mode.load(std::memory_order_relaxed) == 1);
     const float W = draw->viewport_width, H = draw->viewport_height;
     if (!(W > 0.0f && H > 0.0f))
         return;
@@ -3248,7 +4430,7 @@ void VISE_CALL on_hud(void* user, const vise_draw_api_v1* draw)
     if (message)
         rows.push_back({{}, h.message});
     else if (offer)
-        rows.push_back({{h.key}, p->can_edit ? "Set as wallpaper..." : "Set as wallpaper"});
+        rows.push_back({{pad_shown ? std::string("RS") : h.key}, p->can_edit ? "Set as wallpaper..." : "Set as wallpaper"});
 
     const bool px = draw->size >= offsetof(vise_draw_api_v1, measure_text_px) + sizeof(void*) &&
                     draw->draw_text_px && draw->measure_text_px;
@@ -3312,8 +4494,10 @@ void VISE_CALL on_hud(void* user, const vise_draw_api_v1* draw)
             float w = 0.0f, t = 0.0f;
             measure(k, VISE_TEXT_WEIGHT_BOLD, w, t);
             const float cw = std::max(w + 2.0f * cap_pad, cap_h);
-            draw->draw_rect(draw->ctx, cx, top, cw, cap_h, 1.0f, 1.0f, 1.0f, 0.13f, size * 0.3f);
-            draw->draw_rect_outline(draw->ctx, cx, top, cw, cap_h, 1.0f, 1.0f, 1.0f, 0.55f, size * 0.3f,
+            // A stick's click as a pill, a key as a key.
+            const float rounding = pad_shown && k == "RS" ? cap_h / 2.0f : size * 0.3f;
+            draw->draw_rect(draw->ctx, cx, top, cw, cap_h, 1.0f, 1.0f, 1.0f, 0.13f, rounding);
+            draw->draw_rect_outline(draw->ctx, cx, top, cw, cap_h, 1.0f, 1.0f, 1.0f, 0.55f, rounding,
                                     std::max(1.0f, size * 0.07f));
             text(cx + (cw - w) / 2.0f, top + (cap_h - t) / 2.0f, k, VISE_TEXT_WEIGHT_BOLD);
             cx += cw + gap;
@@ -3491,6 +4675,19 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (!p->have_hud && no_window.empty())
         no_window = "VISE gave no overlay drawing";
     p->can_edit = p->have_bridge && p->have_hud;
+    // The controller (see "the controller"): set up now, as the card takes
+    // the right stick's click while it offers the window.
+    std::string pad;
+    if (p->base && p->have_hud) {
+        wchar_t path[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, path, MAX_PATH);
+        const std::string exe = utf8(PathFindFileNameW(path));
+        const std::string why = hold_pad(GetModuleHandleW(nullptr));
+        if (why.empty())
+            pad = "; a controller can work it too (the plugin answers " + exe + "'s XInputGetState)";
+        else
+            log(VISE_LOG_WARN, "a controller can't work the wallpaper window: " + exe + " " + why);
+    }
     if (p->base) {
         if (!p->have_key)
             gallery = "setting from the Gallery is off: VISE gave no keys";
@@ -3501,6 +4698,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         else
             gallery = p->settings.keys.gallery_name + " sets the photo open in the Gallery (no wallpaper window: " +
                       no_window + ")";
+        gallery += pad;
     }
     gallery += "; keys " + keys_text(p->settings.keys);
     log(VISE_LOG_INFO, gallery + (p->have_hud ? "" : "; no key card (VISE gave no overlay drawing)"));
@@ -3554,6 +4752,11 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
         (void)host->unregister_key(host->ctx, p->key_handle);
     if (p->have_hud)
         (void)host->unregister_hud(host->ctx, p->hud_handle);
+    // vodka.exe's GetForegroundWindow and XInputGetState entries as they
+    // were, and the wheel's hook off.
+    unhold_foreground();
+    unhold_pad();
+    stop_wheel();
     p->worker.stop();
     p->preview_worker.stop();
     // The window's photo goes back to VISE (the overlay no longer calls us;
@@ -3818,8 +5021,28 @@ struct TestCanvas {
     }
     void outline(const Box& b, Rgba c, float rounding, float t)
     {
-        // A band of `t` on the box's edge (rounded corners drawn square).
-        (void)rounding;
+        const double r = std::min<double>({rounding, b.w / 2.0, b.h / 2.0});
+        if (r > 0.0) {
+            // Every pixel whose middle is within t / 2 of the rounded box's edge.
+            const Box k = clip();
+            const double half = t / 2.0;
+            const int x0 = static_cast<int>(std::ceil(std::max(b.x - half, k.x) - 0.5));
+            const int y0 = static_cast<int>(std::ceil(std::max(b.y - half, k.y) - 0.5));
+            const int x1 = static_cast<int>(std::floor(std::min(b.x + b.w + half, k.x + k.w) - 0.5));
+            const int y1 = static_cast<int>(std::floor(std::min(b.y + b.h + half, k.y + k.h) - 0.5));
+            for (int y = y0; y <= y1; ++y) {
+                for (int x = x0; x <= x1; ++x) {
+                    const double qx = std::abs(x + 0.5 - (b.x + b.w / 2.0)) - (b.w / 2.0 - r);
+                    const double qy = std::abs(y + 0.5 - (b.y + b.h / 2.0)) - (b.h / 2.0 - r);
+                    const double edge = std::hypot(std::max(qx, 0.0), std::max(qy, 0.0)) +
+                                        std::min(std::max(qx, qy), 0.0) - r;
+                    if (std::abs(edge) <= half)
+                        blend(x, y, c.r, c.g, c.b, c.a);
+                }
+            }
+            return;
+        }
+        // A band of `t` on the box's edge.
         const Box bands[4] = {{b.x - t / 2, b.y - t / 2, b.w + t, t},
                               {b.x - t / 2, b.y + b.h - t / 2, b.w + t, t},
                               {b.x - t / 2, b.y + t / 2, t, b.h - t},
@@ -3956,6 +5179,49 @@ bool close_to(double a, double b, double within)
     return std::abs(a - b) <= within;
 }
 
+// Asks GetForegroundWindow through this program's import table each time, as
+// vodka.exe does.
+__declspec(noinline) HWND ask_foreground()
+{
+    return GetForegroundWindow();
+}
+
+// Asks XInputGetState through this program's import table, as vodka.exe does.
+__declspec(noinline) DWORD ask_pad(DWORD index, XINPUT_STATE* state)
+{
+    return XInputGetState(index, state);
+}
+
+// A controller of the test's, in slot 0 only: these buttons, right stick
+// across, left stick across and left trigger.
+WORD g_fake_buttons = 0;
+SHORT g_fake_rx = 0;
+SHORT g_fake_lx = 0;
+BYTE g_fake_lt = 0;
+DWORD g_fake_packet = 7;
+
+DWORD WINAPI fake_xinput(DWORD index, XINPUT_STATE* state)
+{
+    if (index != 0 || !state)
+        return ERROR_DEVICE_NOT_CONNECTED;
+    *state = XINPUT_STATE{};
+    state->dwPacketNumber = g_fake_packet;
+    state->Gamepad.wButtons = g_fake_buttons;
+    state->Gamepad.sThumbRX = g_fake_rx;
+    state->Gamepad.sThumbLX = g_fake_lx;
+    state->Gamepad.bLeftTrigger = g_fake_lt;
+    return ERROR_SUCCESS;
+}
+
+// VISE's stand-in's vise_xinput_get_suppress_mask, for the test: the buttons
+// its menu keeps.
+uint32_t g_fake_mask = 0;
+
+uint32_t __cdecl fake_mask()
+{
+    return g_fake_mask;
+}
+
 void remove_folder(const std::wstring& folder)
 {
     WIN32_FIND_DATAW found{};
@@ -3979,6 +5245,13 @@ void remove_folder(const std::wstring& folder)
 
 int wmain(int argc, wchar_t** argv)
 {
+    // --settings <folder>: reads (and brings up to date) <folder>\PhoneWallpaper.ini
+    // as the plugin does at start, and prints its keys; for a copy of a real file.
+    if (argc == 3 && std::wstring(argv[1]) == L"--settings") {
+        const Settings read = load_settings(argv[2]);
+        std::printf("keys %s\n", keys_text(read.keys).c_str());
+        return 0;
+    }
     wchar_t temp[MAX_PATH];
     GetTempPathW(MAX_PATH, temp);
     const std::wstring folder = std::wstring(temp) + L"phone-wallpaper-test-" + std::to_wstring(GetCurrentProcessId());
@@ -4111,11 +5384,9 @@ int wmain(int argc, wchar_t** argv)
     check(!custom.camera && custom.pictures == L"D:\\pics" && std::abs(custom.aspect - 0.5625) < 1e-9 &&
               custom.max_height == 2048 && !custom.tips,
           "custom settings");
-    // \u00d6 is a key where a layout has it (VK_OEM_3 on a Finnish one).
-    const uint32_t oe = key_code(L"\u00D6");
-    const auto default_keys = [oe](const Settings& s) {
-        const uint32_t want[kEditorKeys] = {'J', 'L', 'I', 'K', 'U', 'O', oe, 'N'};
-        const char* const label[kEditorKeys] = {"J", "L", "I", "K", "U", "O", oe ? "\xC3\x96" : "", "N"};
+    const auto default_keys = [](const Settings& s) {
+        const uint32_t want[kEditorKeys] = {VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, 0, 0, 'F', VK_SPACE, 'R'};
+        const char* const label[kEditorKeys] = {"Left", "Right", "Up", "Down", "", "", "F", "Space", "R"};
         for (int k = 0; k < kEditorKeys; ++k) {
             if (s.keys.editor[k] != want[k] || s.keys.labels[k] != label[k])
                 return false;
@@ -4123,14 +5394,17 @@ int wmain(int argc, wchar_t** argv)
         return true;
     };
     check(custom.keys.gallery == 'P' && custom.keys.gallery_name == "P" && default_keys(custom),
-          "gallery_key P and the window's keys J L I K U O, O-umlaut, N unless set");
+          "gallery_key P and the window's keys Left Right Up Down U O F Space R unless set");
     const auto upgraded = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
     check(upgraded && upgraded->rfind("camera=0\r\n", 0) == 0 && upgraded->find("tips=0") != std::string::npos &&
               upgraded->find("\r\ngallery_key=P\r\n") != std::string::npos &&
-              upgraded->find("\r\nmove_left_key=J\r\n") != std::string::npos &&
-              upgraded->find("\r\ncancel_key=N\r\n") != std::string::npos &&
+              upgraded->find("\r\nmove_left_key=Left\r\n") != std::string::npos &&
+              upgraded->find("\r\nset_key=Space\r\ncancel_key=R\r\n") != std::string::npos &&
               upgraded->find("adjust") == std::string::npos,
           "a settings file of 1.2.0 gets the new settings added, its own kept");
+    // gallery_key's block as 1.4.0 to 1.5.2 wrote it (P set the photo in the window too).
+    std::string gallery140 = kGallerySettings;
+    gallery140.replace(gallery140.find(kGalleryLine), std::strlen(kGalleryLine), kGalleryLine140);
     // What 1.3.0 wrote: its gallery_key comment and adjust go, the window's keys come in their place.
     for (const char* adjust : {"adjust=1\r\n", "adjust=0\r\n"}) {
         const std::string v130 = std::string(kDefaultSettings) + "\r\n" + kGallerySettings130 + "gallery_key=P\r\n" +
@@ -4140,28 +5414,96 @@ int wmain(int argc, wchar_t** argv)
         const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
         check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings &&
                   default_keys(from130),
-              "a settings file of 1.3.0 is brought up to 1.4.1 (as a new one would be written)");
+              "a settings file of 1.3.0 is brought up to date (as a new one would be written)");
         const Settings again = load_settings(folder);
         const auto text2 = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
         check(text2 && *text2 == *text && default_keys(again), "and stays so");
     }
     // What 1.4.0 wrote: its keys (4 6 8 2 7 9 5) become the ones of now.
     {
-        const std::string v140 = std::string(kDefaultSettings) + kGallerySettings + kEditorSettings140;
+        const std::string v140 = std::string(kDefaultSettings) + gallery140 + kEditorSettings140;
         write_file(folder + L"\\PhoneWallpaper.ini", v140);
         const Settings from140 = load_settings(folder);
         const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
         check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings &&
                   default_keys(from140),
-              "a settings file of 1.4.0 gets 1.4.1's keys");
-        // One whose keys were changed keeps them, and its comment.
+              "a settings file of 1.4.0 gets this version's keys");
+        // One whose keys were changed keeps them, and its comment; it gets
+        // gallery_key's comment of now and set_key.
         std::string mine = v140;
         mine.replace(mine.find("move_left_key=4"), std::strlen("move_left_key=4"), "move_left_key=Q");
         write_file(folder + L"\\PhoneWallpaper.ini", mine);
         const Settings kept = load_settings(folder);
         const auto kept_text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
-        check(kept_text && *kept_text == mine && kept.keys.editor[kLeft] == 'Q' && kept.keys.editor[kRight] == '6',
-              "a 1.4.0 file with a key changed is kept as it is");
+        std::string want = mine;
+        want.replace(want.find(kGalleryLine140), std::strlen(kGalleryLine140), kGalleryLine);
+        want.insert(want.find("\r\ncancel_key=") + 2, "set_key=Space\r\n");
+        check(kept_text && *kept_text == want && kept.keys.editor[kLeft] == 'Q' && kept.keys.editor[kRight] == '6' &&
+                  kept.keys.editor[kSet] == VK_SPACE,
+              "a 1.4.0 file with a key changed keeps its keys, and gets set_key (Space) above cancel_key");
+    }
+    // What 1.4.1 to 1.5.2 wrote (J L I K, Ö, N): the keys and comments of now.
+    {
+        const std::string v141 = std::string(kDefaultSettings) + gallery140 + kEditorSettings141;
+        write_file(folder + L"\\PhoneWallpaper.ini", v141);
+        const Settings from141 = load_settings(folder);
+        const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings &&
+                  default_keys(from141),
+              "a settings file of 1.4.1 to 1.5.2 gets the arrows, F, Space and R, and no zoom keys, as a new one "
+              "has");
+        std::string again = *text;
+        check(!upgrade_settings(again), "and needs no upgrade after that");
+        // Another key changed (here by the pause menu's page): kept, the arrows come.
+        const std::string fit_changed = modsettings::set_lines(v141, {{"fit_key", "M"}});
+        std::string upgraded_fit = fit_changed;
+        check(upgrade_settings(upgraded_fit) && upgraded_fit.find(keys_comment(kEditorSettings)) != std::string::npos &&
+                  upgraded_fit.find(keys_comment(kEditorSettings141)) == std::string::npos &&
+                  lookup(parse_pairs(upgraded_fit), L"fit_key") == L"M" &&
+                  lookup(parse_pairs(upgraded_fit), L"move_up_key") == L"Up" &&
+                  lookup(parse_pairs(upgraded_fit), L"move_left_key") == L"Left" &&
+                  lookup(parse_pairs(upgraded_fit), L"cancel_key") == L"R" &&
+                  lookup(parse_pairs(upgraded_fit), L"set_key") == L"Space",
+              "a 1.4.1 file with fit_key changed keeps it and gets the arrows, Space and R");
+        // A move key changed: all four stay as they are; only the comment changes.
+        const std::string move_changed = modsettings::set_lines(v141, {{"move_left_key", "H"}});
+        std::string upgraded_move = move_changed;
+        check(upgrade_settings(upgraded_move) && upgraded_move.find(keys_comment(kEditorSettings)) != std::string::npos &&
+                  lookup(parse_pairs(upgraded_move), L"move_left_key") == L"H" &&
+                  lookup(parse_pairs(upgraded_move), L"move_right_key") == L"L" &&
+                  lookup(parse_pairs(upgraded_move), L"move_down_key") == L"K" &&
+                  lookup(parse_pairs(upgraded_move), L"fit_key") == L"F",
+              "a 1.4.1 file with a move key changed keeps all four (and gets F to fit)");
+        // A zoom key changed: kept; the other, still U or O, goes.
+        std::string zoom_changed = modsettings::set_lines(v141, {{"zoom_out_key", "Z"}});
+        check(upgrade_settings(zoom_changed) && lookup(parse_pairs(zoom_changed), L"zoom_out_key") == L"Z" &&
+                  zoom_changed.find("\r\nzoom_in_key=\r\n") != std::string::npos &&
+                  lookup(parse_pairs(zoom_changed), L"move_left_key") == L"Left",
+              "a 1.4.1 file with zoom_out_key changed keeps it; zoom_in_key (O) is emptied");
+        // A key of now named by another setting: the old one stays.
+        std::string taken = modsettings::set_lines(v141, {{"gallery_key", "F"}, {"zoom_in_key", "R"}});
+        check(upgrade_settings(taken) && lookup(parse_pairs(taken), L"fit_key") == L"\u00D6" &&
+                  lookup(parse_pairs(taken), L"cancel_key") == L"N" &&
+                  lookup(parse_pairs(taken), L"move_left_key") == L"Left" &&
+                  lookup(parse_pairs(taken), L"set_key") == L"Space",
+              "a 1.4.1 file naming F or R for another key keeps O-umlaut or N");
+        // Saved with LF line ends (not as the plugin writes it: its comments
+        // are not found, so its keys stay): set_key comes, with LF too.
+        std::string lf = v141;
+        for (auto at = lf.find("\r\n"); at != std::string::npos; at = lf.find("\r\n", at))
+            lf.erase(at, 1);
+        check(upgrade_settings(lf) && lf.find('\r') == std::string::npos &&
+                  lf.find("\nset_key=Space\ncancel_key=N\n") != std::string::npos &&
+                  lookup(parse_pairs(lf), L"set_key") == L"Space",
+              "a file with LF line ends: set_key with LF too");
+        // From 1.6.0 on J L I K are a choice like any other.
+        std::string chosen = modsettings::set_lines(std::string(kDefaultSettings) + kGallerySettings + kEditorSettings,
+                                                    {{"move_left_key", "J"},
+                                                     {"move_right_key", "L"},
+                                                     {"move_up_key", "I"},
+                                                     {"move_down_key", "K"}});
+        check(!upgrade_settings(chosen) && lookup(parse_pairs(chosen), L"move_left_key") == L"J",
+              "J L I K chosen in a 1.6.0 file stay");
     }
     // 1.3.0's file with its comment changed: the window's keys are added at the end.
     write_file(folder + L"\\PhoneWallpaper.ini", "gallery_key=O\r\n; mine\r\nadjust=1\r\n");
@@ -4179,17 +5521,32 @@ int wmain(int argc, wchar_t** argv)
               keys.keys.labels[kRight] == "PgDn" && keys.keys.editor[kFit] == 0 && keys.keys.labels[kFit].empty(),
           "the window's keys: Num4, PageDown, empty is none");
     check(keys.keys.editor[kZoomIn] == 0 && keys.keys.editor[kCancel] == 0 && keys.keys.editor[kZoomOut] == 0 &&
-              keys.keys.editor[kUp] == 'I',
-          "a key named twice (4 and Num4 too) is taken once; Insert not at all");
+              keys.keys.editor[kUp] == VK_UP && keys.keys.editor[kSet] == VK_SPACE && keys.keys.labels[kSet] == "Space",
+          "a key named twice (4 and Num4 too) is taken once; Insert not at all; set_key added (Space)");
     write_file(folder + L"\\PhoneWallpaper.ini", "gallery_key=\r\n");
     check(load_settings(folder).keys.gallery == 0, "an empty gallery_key is off");
+    write_file(folder + L"\\PhoneWallpaper.ini",
+               "gallery_key=Left\r\nmove_left_key=a\r\nmove_down_key=s\r\nzoom_in_key=down\r\nzoom_out_key=up\r\n");
+    const Settings arrows = load_settings(folder);
+    check(arrows.keys.gallery == 0 && arrows.keys.gallery_name.empty() && arrows.keys.editor[kLeft] == 'A' &&
+              arrows.keys.editor[kDown] == 'S' && arrows.keys.editor[kZoomIn] == VK_DOWN &&
+              arrows.keys.labels[kZoomIn] == "Down" && arrows.keys.editor[kUp] == VK_UP &&
+              arrows.keys.editor[kZoomOut] == 0,
+          "an arrow is no gallery_key (the Gallery's own); the window's keys can be any arrow, once");
+    write_file(folder + L"\\PhoneWallpaper.ini", "gallery_key=space\r\nset_key=P\r\nfit_key=Space\r\n");
+    const Settings space = load_settings(folder);
+    check(space.keys.gallery == 0 && space.keys.editor[kSet] == 'P' && space.keys.editor[kFit] == VK_SPACE &&
+              space.keys.labels[kFit] == "Space",
+          "Space is no gallery_key (the Gallery's A) but can be a window key");
     write_file(folder + L"\\PhoneWallpaper.ini", "gallery_key=t\r\n");
     check(load_settings(folder).keys.gallery_name == "T", "a letter key is shown in capitals");
     check(key_code(L"p") == 'P' && key_code(L" 5 ") == '5' && key_code(L"End") == VK_END &&
               key_code(L"home") == VK_HOME && key_code(L"F24") == VK_F24 && key_code(L"F4") == VK_F4 &&
               key_code(L"num0") == VK_NUMPAD0 && key_code(L"Num9") == VK_NUMPAD9 && key_code(L"PageUp") == VK_PRIOR &&
               key_code(L"PgDn") == VK_NEXT && key_code(L"F25") == 0 && key_code(L"F01") == 0 &&
-              key_code(L"num10") == 0 && key_code(L"") == 0 && key_code(L"[") == 0 && key_code(L"ab") == 0,
+              key_code(L"num10") == 0 && key_code(L"") == 0 && key_code(L"[") == 0 && key_code(L"ab") == 0 &&
+              key_code(L"Space") == VK_SPACE && key_code(L" space ") == VK_SPACE && key_code(L" ") == 0 &&
+              modsettings::key_text(VK_SPACE, keyboard_layouts()) == L"Space" && key_label(VK_SPACE) == "Space",
           "key names");
     // Keys by the character they type, on a Finnish keyboard layout when there is one.
     std::vector<HKL> finnish;
@@ -4228,8 +5585,9 @@ int wmain(int argc, wchar_t** argv)
 
     // --- Mod Settings (1.5.0) ---
     {
-        // modsettings.ini, as the page reads it: the mod, its 9 keys in the
-        // settings' order, with defaults that are keys and one each.
+        // modsettings.ini, as the page reads it: the mod, its 10 keys in the
+        // settings' order, with defaults that are keys and one each, but the
+        // zoom keys' (none: the mouse wheel zooms).
         const modsettings::ModInfo info = modsettings::read_mod_info(mod_info_text());
         bool keys_ok = info.keys.size() == 1u + kEditorKeys && info.keys[0].id == "gallery_key" &&
                        info.keys[0].default_text == L"P";
@@ -4241,13 +5599,26 @@ int wmain(int argc, wchar_t** argv)
             defaults.push_back(key_code(key.default_text));
         }
         for (std::size_t i = 0; keys_ok && i < defaults.size(); ++i) {
+            const bool zoom = i == 1u + kZoomOut || i == 1u + kZoomIn;
+            if (zoom) {
+                keys_ok = defaults[i] == 0 && info.keys[i].default_text.empty();
+                continue;
+            }
             for (std::size_t j = 0; j < i; ++j)
-                keys_ok = keys_ok && !same_key(defaults[i], defaults[j]);
-            keys_ok = keys_ok && (defaults[i] != 0 || kEditorKeyDefaults[i - 1] == std::wstring(L"\u00D6"));
+                keys_ok = keys_ok && (defaults[j] == 0 || !same_key(defaults[i], defaults[j]));
+            keys_ok = keys_ok && defaults[i] != 0;
         }
         check(info.name == "Phone Wallpaper" && info.version == kVersion && info.file == L"PhoneWallpaper.ini" &&
                   info.live && keys_ok,
-              "modsettings.ini: Phone Wallpaper, live, its 9 keys in order with distinct defaults");
+              "modsettings.ini: Phone Wallpaper, live, its 10 keys in order with distinct defaults (none to zoom)");
+        bool alone = !info.keys.empty() && !info.keys[0].alone;
+        for (std::size_t i = 1; alone && i < info.keys.size(); ++i)
+            alone = info.keys[i].alone && info.keys[i].refuse.empty();
+        check(info.keys.size() == 1u + kEditorKeys &&
+                  info.keys[0].refuse == std::vector<std::wstring>{L"Left", L"Right", L"Up", L"Down", L"Space"} &&
+                  alone,
+              "modsettings.ini: the Gallery key refuses the arrows and Space; the window's keys are alone (the game "
+              "gets none)");
         // Written once, then left as it is while it says the same.
         DeleteFileW((folder + L"\\modsettings.ini").c_str());
         write_mod_info(folder);
@@ -4260,12 +5631,12 @@ int wmain(int argc, wchar_t** argv)
         // A key the page added at the end of an old file stays the one that counts.
         std::string old = std::string(kDefaultSettings) + "move_left_key=H\r\n";
         check(upgrade_settings(old) && lookup(parse_pairs(old), L"move_left_key") == L"H" &&
-                  lookup(parse_pairs(old), L"move_right_key") == L"L" &&
+                  lookup(parse_pairs(old), L"move_right_key") == L"Right" &&
                   lookup(parse_pairs(old), L"gallery_key") == L"P",
               "an upgrade keeps a key added at the end (no gallery_key yet)");
         std::string no_window = std::string(kDefaultSettings) + kGallerySettings + "zoom_in_key=Y\r\n";
         check(upgrade_settings(no_window) && lookup(parse_pairs(no_window), L"zoom_in_key") == L"Y" &&
-                  lookup(parse_pairs(no_window), L"cancel_key") == L"N",
+                  lookup(parse_pairs(no_window), L"cancel_key") == L"R",
               "an upgrade keeps a key added at the end (no window keys yet)");
         // The page's write: one line changed, read as the new key.
         const std::string page_wrote = modsettings::set_lines(std::string(kDefaultSettings) + kGallerySettings +
@@ -4279,7 +5650,8 @@ int wmain(int argc, wchar_t** argv)
         Keys none;
         none.gallery = 0;
         none.editor[kFit] = 0;
-        check(keys_text(Keys{}) == "P; J L I K U O \xC3\x96 N" && keys_text(none) == "-; J L I K U O - N",
+        check(keys_text(Keys{}) == "P; Left Right Up Down - - F Space R" &&
+                  keys_text(none) == "-; Left Right Up Down - - - Space R",
               "the keys for the log");
         // The settings file's time: looked at, and changed by a write.
         FILETIME before{}, after{};
@@ -4296,6 +5668,15 @@ int wmain(int argc, wchar_t** argv)
     check(key_label('N') == "N" && key_label(VK_NUMPAD3) == "Num 3" && key_label(VK_PRIOR) == "PgUp" &&
               key_label(VK_F12) == "F12" && key_label(VK_DELETE) == "Del" && key_label(0).empty(),
           "key labels");
+    {
+        const auto layouts = keyboard_layouts();
+        check(key_code(L"Left") == VK_LEFT && key_code(L" right ") == VK_RIGHT && key_code(L"UP") == VK_UP &&
+                  key_code(L"down") == VK_DOWN && key_code(L"arrow") == 0 && key_label(VK_LEFT) == "Left" &&
+                  key_label(VK_DOWN) == "Down" && modsettings::key_text(VK_UP, layouts) == L"Up" &&
+                  modsettings::key_text(VK_RIGHT, layouts) == L"Right" &&
+                  modsettings::key_cap(VK_LEFT, layouts) == "Left",
+              "the arrows: named Left, Right, Up, Down, and read back so");
+    }
     const auto data_dir = env(L"LARP_DATA_DIR");
     SetEnvironmentVariableW(L"LARP_DATA_DIR", L"D:\\larp data\\");
     check(gallery_folder() == L"D:\\larp data\\7952987A\\storage", "LARP_DATA_DIR moves the gallery");
@@ -4339,6 +5720,60 @@ int wmain(int argc, wchar_t** argv)
         check(s.zoom == kMaxZoom, "zoom stops at 4x");
         zoom_part(1920, 1080, 0.64, s, 0.001);
         check(s.zoom == 1.0 && s.y == 0.0, "zoomed out all the way: no room up or down again");
+
+        // 1.6.0: the wheel zooms about the pixel under the cursor.
+        s = PartState{};
+        const Box wide = crop_part(1920, 1080, 0.64, s.zoom, s.x, s.y);   // 691x1080 at 615
+        const double at_x = 700.0, at_y = 300.0;
+        const double fx = (at_x - wide.x) / wide.w, fy = (at_y - wide.y) / wide.h;
+        zoom_part_at(1920, 1080, 0.64, s, 2.0, at_x, at_y);
+        const Box closer = crop_part(1920, 1080, 0.64, s.zoom, s.x, s.y);
+        check(s.zoom == 2.0 && close_to((at_x - closer.x) / closer.w, fx, 0.01) &&
+                  close_to((at_y - closer.y) / closer.h, fy, 0.01),
+              "zoomed in about a pixel: it stays where it was in the part");
+        zoom_part_at(1920, 1080, 0.64, s, 1.0 / 2.0, at_x, at_y);
+        const Box back = crop_part(1920, 1080, 0.64, s.zoom, s.x, s.y);
+        check(s.zoom == 1.0 && close_to(back.x, wide.x, 1.0) && back.y == 0.0,
+              "and out again: where it was");
+        PartState keyed{1.5, 0.3, -0.4}, about{1.5, 0.3, -0.4};
+        const Box m = crop_part(1920, 1080, 0.64, keyed.zoom, keyed.x, keyed.y);
+        zoom_part(1920, 1080, 0.64, keyed, 1.3);
+        zoom_part_at(1920, 1080, 0.64, about, 1.3, m.x + m.w / 2.0, m.y + m.h / 2.0);
+        check(keyed.zoom == about.zoom && keyed.x == about.x && keyed.y == about.y,
+              "about the middle: as the keys zoom");
+        PartState edge{2.0, 0.0, 0.0};
+        const Box e0 = crop_part(1920, 1080, 0.64, edge.zoom, edge.x, edge.y);
+        zoom_part_at(1920, 1080, 0.64, edge, 1.2, 0.0, e0.y + e0.h / 2.0);
+        const Box e1 = crop_part(1920, 1080, 0.64, edge.zoom, edge.x, edge.y);
+        check(close_to(e1.x, e0.x, 1.0), "a pixel left of the part: its left edge stays");
+
+        // 1.6.0: the mouse's drags, in a window drawn with the photo at half size.
+        EditorLayout L;
+        L.photo = {100.0, 100.0, 960.0, 540.0};   // 1920x1080 at 0.5
+        L.screen = {1200.0, 100.0, 320.0, 500.0};
+        // Where the part's left edge is, before it is cut to whole pixels (at 1x: 691 wide).
+        const auto left_of = [](const PartState& q) { return (1920.0 - 691.0) * (0.5 + 0.5 * q.x); };
+        PartState d;
+        drag_part(L, 1920, 1080, 0.64, d, false, 10.0, 0.0);
+        check(close_to(left_of(d), 614.5 + 20.0, 1e-6) && d.y == 0.0,
+              "a drag of 10 on the photo shown at half size moves the outline 20 pixels with it");
+        drag_part(L, 1920, 1080, 0.64, d, true, 10.0, 0.0);
+        check(close_to(left_of(d), 614.5 + 20.0 - 10.0 * 691.0 / 320.0, 1e-6),
+              "a drag on the phone moves the picture with it: the part the other way");
+        drag_part(L, 1920, 1080, 0.64, d, false, 5000.0, 5000.0);
+        check(d.x == 1.0 && d.y == 0.0, "dragged far: the part stops at the photo's edge");
+        double px = 0.0, py = 0.0;
+        const PartState zoomed{2.0, 0.0, 0.0};
+        const Box zp = crop_part(1920, 1080, 0.64, zoomed.zoom, zoomed.x, zoomed.y);
+        check(photo_point(L, 1920, 1080, 0.64, zoomed, 150.0, 120.0, px, py) && close_to(px, 100.0, 1e-9) &&
+                  close_to(py, 40.0, 1e-9),
+              "the pixel under the cursor on the photo");
+        check(photo_point(L, 1920, 1080, 0.64, zoomed, 1200.0 + 160.0, 100.0 + 250.0, px, py) &&
+                  close_to(px, zp.x + zp.w / 2.0, 1e-6) && close_to(py, zp.y + zp.h / 2.0, 1e-6),
+              "the pixel under the cursor on the phone: the part's middle at the screen's");
+        check(!photo_point(L, 1920, 1080, 0.64, zoomed, 50.0, 50.0, px, py) &&
+                  !photo_point(L, 0, 0, 0.64, zoomed, 150.0, 120.0, px, py),
+              "elsewhere, or before the photo's size is known: none");
 
         UINT pw = 0, ph = 0;
         preview_size(1920, 1080, pw, ph);
@@ -4411,13 +5846,58 @@ int wmain(int argc, wchar_t** argv)
         screen.height = 536;
         screen.part = {1.4, 0.35, -0.2};
         screen.keys = editor_hints(shown_settings.keys, screen.width, screen.height, screen.aspect, screen.part);
-        check(screen.keys.size() == 6 && screen.keys[0].keys == std::vector<std::string>{"J", "L"} &&
-                  screen.keys[3].keys == std::vector<std::string>{"\xC3\x96"} &&
-                  screen.keys[4].keys == std::vector<std::string>{"P"} && screen.keys[4].label == "Set as wallpaper" &&
-                  screen.keys[2].label == "Zoom 1.4x" && screen.keys[1].active,
-              "the window's key list");
+        check(screen.keys.size() == 5 && screen.keys[0].keys == std::vector<std::string>{kArrowKeys} &&
+                  screen.keys[0].label == "Move" && screen.keys[0].active && screen.keys[0].room_x &&
+                  screen.keys[0].room_y && !screen.keys[0].pad &&
+                  screen.keys[1].keys == std::vector<std::string>{"Num -", "Num +"} &&
+                  screen.keys[1].label == "Zoom 1.4x" &&
+                  screen.keys[2].keys == std::vector<std::string>{"F"} &&
+                  screen.keys[3].keys == std::vector<std::string>{"Space"} &&
+                  screen.keys[3].label == "Set as wallpaper" &&
+                  screen.keys[4].keys == std::vector<std::string>{"Esc", "R"} && screen.keys[4].label == "Cancel",
+              "the window's key list: the arrow keys in one entry; without the mouse or zoom keys, Num - and Num +");
+        const auto pad_keys = editor_hints(shown_settings.keys, 960, 536, 0.64, PartState{}, true, true);
+        bool all_pad = true;
+        for (const auto& hint : pad_keys)
+            all_pad = all_pad && hint.pad;
+        check(pad_keys.size() == 5 && all_pad && pad_keys[0].keys == std::vector<std::string>{"RS", "D-pad"} &&
+                  pad_keys[0].active && pad_keys[1].keys == std::vector<std::string>{"LB", "RB"} &&
+                  pad_keys[2].keys == std::vector<std::string>{"X"} && pad_keys[2].label == "Fit" &&
+                  pad_keys[3].keys == std::vector<std::string>{"A"} && pad_keys[3].label == "Set as wallpaper" &&
+                  pad_keys[4].keys == std::vector<std::string>{"B"} && pad_keys[4].label == "Cancel",
+              "a controller used last: its buttons in the list (RS and D-pad move, LB RB, X, A, B)");
         const auto fit_keys = editor_hints(shown_settings.keys, 960, 536, 0.64, PartState{});
-        check(!fit_keys[1].active && fit_keys[0].active, "nothing to move up or down at 1x: those keys are faint");
+        check(fit_keys[0].active && fit_keys[0].room_x && !fit_keys[0].room_y,
+              "nothing to move up or down at 1x: Up and Down are faint");
+        const auto with_mouse = editor_hints(shown_settings.keys, 960, 536, 0.64, PartState{}, true);
+        check(with_mouse.size() == 5 &&
+                  with_mouse[0].keys == std::vector<std::string>{kArrowKeys, kMouseDrag} &&
+                  with_mouse[0].label == "Move" && with_mouse[1].keys == std::vector<std::string>{kMouseWheel} &&
+                  with_mouse[1].label == "Zoom 1.0x" && with_mouse[2].keys == std::vector<std::string>{"F"},
+              "with the game's input held: the mouse moves beside the arrow keys, and its wheel zooms");
+        Keys other_keys = shown_settings.keys;
+        const char* const jlikzx = "JLIKZX";
+        for (int d = 0; d < 6; ++d) {
+            other_keys.editor[kLeft + d] = static_cast<uint32_t>(jlikzx[d]);
+            other_keys.labels[kLeft + d] = std::string(1, jlikzx[d]);
+        }
+        const auto remapped = editor_hints(other_keys, 960, 536, 0.64, PartState{}, true);
+        const auto remapped_keys = editor_hints(other_keys, 960, 536, 0.64, PartState{}, false);
+        check(remapped[0].keys == std::vector<std::string>{"J", "L", "I", "K", kMouseDrag} &&
+                  remapped[0].label == "Move" &&
+                  remapped[1].keys == std::vector<std::string>{"Z", "X", kMouseWheel} &&
+                  remapped_keys[1].keys == std::vector<std::string>{"Z", "X"},
+              "other keys to move: their names, in the one entry; zoom keys named: before the wheel");
+        double arrow_gap = 0.0;
+        const double arrow_key = arrow_key_size(30.0, arrow_gap);
+        check(close_to(arrow_keys_width(30.0), 3.0 * arrow_key + 2.0 * arrow_gap, 1e-9) &&
+                  close_to(2.0 * arrow_key + arrow_gap, 30.0, 1e-9) &&
+                  close_to(cap_width(kArrowKeys, false, 999.0f, 30.0f, 5.0f), arrow_keys_width(30.0 * kArrowKeysTall),
+                           1e-9) &&
+                  close_to(cap_width(kMouseWheel, false, 999.0f, 30.0f, 5.0f), 30.0 * kMouseTall * kMouseWide, 1e-6),
+              "the glyphs' widths: the arrow keys three keys wide, two tall; the mouse narrower than a cap");
+        // Painted as the game shows it: the mouse in the list.
+        screen.keys = editor_hints(shown_settings.keys, screen.width, screen.height, screen.aspect, screen.part, true);
         TestText gdi;
         struct Size {
             int w, h;
@@ -4450,6 +5930,58 @@ int wmain(int argc, wchar_t** argv)
                 check(save_png(factory.Get(), path, picture), "the window painted");
             }
         }
+        // With a controller used last: its buttons in the list.
+        {
+            EditorScreen pad_screen = screen;
+            pad_screen.keys = editor_hints(shown_settings.keys, screen.width, screen.height, screen.aspect, screen.part,
+                                           true, true);
+            for (const auto& size : sizes) {
+                TestCanvas canvas(size.w, size.h);
+                canvas.photo = &small_copy;
+                const EditorLayout L = draw_editor(test_painter(canvas, gdi, true), static_cast<float>(size.w),
+                                                   static_cast<float>(size.h), pad_screen);
+                check(inside(L.window, Box{0, 0, static_cast<double>(size.w), static_cast<double>(size.h)}),
+                      "the window with the controller's buttons fits the screen");
+                if (argc >= 3) {
+                    Decoded picture;
+                    picture.width = static_cast<uint32_t>(size.w);
+                    picture.height = static_cast<uint32_t>(size.h);
+                    picture.rgba = canvas.rgba;
+                    std::wstring path = argv[2];
+                    path += L".window-pad-" + std::wstring(size.name) + L".png";
+                    check(save_png(factory.Get(), path, picture), "the window painted with the controller's buttons");
+                }
+            }
+        }
+        // Zoomed out (nothing to move up or down) and without the mouse (U O zoom);
+        // and with other keys to move.
+        if (argc >= 3) {
+            const struct {
+                std::vector<KeyHint> keys;
+                PartState part;
+                const wchar_t* name;
+            } more[] = {
+                {editor_hints(shown_settings.keys, 960, 536, 0.64, PartState{}, true), PartState{}, L"fit"},
+                {editor_hints(shown_settings.keys, 960, 536, 0.64, screen.part, false), screen.part, L"keys"},
+                {editor_hints(other_keys, 960, 536, 0.64, screen.part, true), screen.part, L"other-keys"},
+            };
+            for (const auto& m : more) {
+                EditorScreen shown = screen;
+                shown.keys = m.keys;
+                shown.part = m.part;
+                TestCanvas canvas(1920, 1080);
+                canvas.photo = &small_copy;
+                const EditorLayout L = draw_editor(test_painter(canvas, gdi, true), 1920.0f, 1080.0f, shown);
+                check(inside(L.window, Box{0, 0, 1920, 1080}), "the window fits the screen");
+                Decoded picture;
+                picture.width = 1920;
+                picture.height = 1080;
+                picture.rgba = canvas.rgba;
+                std::wstring path = argv[2];
+                path += L".window-" + std::wstring(m.name) + L"-1080p.png";
+                save_png(factory.Get(), path, picture);
+            }
+        }
         // Before the photo is read: its place says so.
         {
             TestCanvas canvas(1920, 1080);
@@ -4479,7 +6011,7 @@ int wmain(int argc, wchar_t** argv)
                 own.width = real.source_width;
                 own.height = real.source_height;
                 own.part = PartState{};
-                own.keys = editor_hints(shown_settings.keys, own.width, own.height, own.aspect, own.part);
+                own.keys = editor_hints(shown_settings.keys, own.width, own.height, own.aspect, own.part, true);
                 TestCanvas canvas(1920, 1080);
                 canvas.photo = &real;
                 draw_editor(test_painter(canvas, gdi, true), 1920.0f, 1080.0f, own);
@@ -4521,6 +6053,241 @@ int wmain(int argc, wchar_t** argv)
         }
     }
     CoUninitialize();
+
+    // 7. Holding the game's input (1.6.0): this test's own GetForegroundWindow
+    // entry stands in for vodka.exe's.
+    {
+        const HWND real = ask_foreground();
+        std::printf("the window in front now: %s\n", real ? "one" : "none");
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        void* const user32_fn = user32 ? reinterpret_cast<void*>(GetProcAddress(user32, "GetForegroundWindow")) : nullptr;
+        HMODULE self = GetModuleHandleW(nullptr);
+        const auto slots = import_slots(self, "user32.dll", "GetForegroundWindow", user32_fn);
+        check(slots.size() == 1 && *slots.front() == user32_fn, "the test's GetForegroundWindow entry is found");
+        check(import_slots(self, "user32.dll", "NoSuchFunction", nullptr).empty() &&
+                  import_slots(nullptr, "user32.dll", "GetForegroundWindow", user32_fn).empty(),
+              "a function not imported, or no module: no entry");
+        check(hold_foreground(self).empty() && !slots.empty() &&
+                  *slots.front() == reinterpret_cast<void*>(&held_foreground) && hold_foreground(self).empty() &&
+                  g_hold_slots.size() == 1,
+              "the entry points at the hold, once");
+        check(ask_foreground() == real, "not held: the real answer");
+        hold_input(60000);
+        check(ask_foreground() == nullptr, "held: no window in front");
+        let_go();
+        check(ask_foreground() == real, "let go: the real answer again");
+        hold_input(1);
+        Sleep(50);
+        check(ask_foreground() == real, "a hold not asked for again ends by itself");
+        hold_input(60000);
+        unhold_foreground();
+        check(!slots.empty() && *slots.front() == user32_fn && g_hold_slots.empty() && ask_foreground() == real,
+              "put back: the entry as it was, and nothing held");
+    }
+    // The wheel: a hook on a thread's messages counts its turns while wanted.
+    {
+        MSG msg;
+        PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);   // this thread's message queue
+        const DWORD thread = GetCurrentThreadId();
+        check(follow_wheel(thread) && g_wheel_hook && g_wheel_thread == thread, "the wheel's hook is set on a thread");
+        const auto turn = [thread](int delta) {
+            PostThreadMessageW(thread, WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(static_cast<short>(delta))), 0);
+        };
+        const auto take = [&msg] {
+            int got = 0;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_MOUSEWHEEL)
+                    ++got;
+            }
+            return got;
+        };
+        g_wheel.store(0);
+        g_wheel_wanted.store(true);
+        turn(2 * WHEEL_DELTA);
+        turn(-WHEEL_DELTA);
+        check(take() == 2 && g_wheel.load() == WHEEL_DELTA, "turns counted once each, with their sign; the messages go on");
+        g_wheel_wanted.store(false);
+        turn(WHEEL_DELTA);
+        check(take() == 1 && g_wheel.load() == WHEEL_DELTA, "not counted while the window does not want them");
+        stop_wheel();
+        g_wheel_wanted.store(true);
+        turn(WHEEL_DELTA);
+        check(take() == 1 && g_wheel.load() == WHEEL_DELTA && !g_wheel_hook, "nothing counted once the hook is off");
+        g_wheel_wanted.store(false);
+    }
+    // The controller (1.6.0): this program's XInputGetState entry stands in
+    // for vodka.exe's, and a controller of the test's for the real ones.
+    {
+        double x = 0.0, y = 0.0;
+        stick_past(32767, 0, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE, x, y);
+        const bool full = close_to(x, 1.0, 1e-9) && y == 0.0;
+        stick_past(XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE - 1, 0, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE, x, y);
+        const bool rest = x == 0.0 && y == 0.0;
+        stick_past(32767, 32767, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE, x, y);
+        const bool corner = close_to(std::hypot(x, y), 1.0, 1e-9) && close_to(x, y, 1e-9);
+        stick_past(0, -20000, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE, x, y);
+        check(full && rest && corner && x == 0.0 && y < -0.4 && y > -0.6,
+              "the stick: nothing inside its dead zone, 0 to 1 past it, a corner no faster");
+        XINPUT_GAMEPAD g{};
+        const bool idle = !pad_used(pad_bits(g), 0);
+        g.wButtons = XINPUT_GAMEPAD_A;
+        const uint32_t a = pad_bits(g);
+        const bool press = pad_used(a, 0) && !pad_used(a, a);
+        g.sThumbLX = 20000;
+        const bool stick = pad_used(pad_bits(g), a);
+        g = XINPUT_GAMEPAD{};
+        g.sThumbRY = 3000;
+        g.bLeftTrigger = 20;
+        const bool resting = !pad_used(pad_bits(g), 0);
+        g.bRightTrigger = 255;   // a pedal resting pressed
+        const uint32_t pedal = pad_bits(g);
+        check(idle && press && stick && resting && pad_used(pedal, 0) && !pad_used(pedal, pedal),
+              "a controller is used: a new press, or a stick or trigger gone past rest (one resting there: once)");
+
+        // Frames of the card and the window (pad_frame).
+        {
+            PadFrames f;
+            WORD pressed = 0;
+            bool used = false;
+            PadRead in;
+            in.buttons = XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_DPAD_RIGHT;
+            PadRead out = pad_frame(f, in, false, false, pressed, used);
+            const bool from_before = pressed == 0 && out.buttons == 0 && !used;
+            out = pad_frame(f, in, true, false, pressed, used);
+            const bool still = pressed == 0 && out.buttons == 0;
+            in.buttons = 0;
+            (void)pad_frame(f, in, true, false, pressed, used);
+            in.buttons = XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_DPAD_RIGHT;
+            out = pad_frame(f, in, true, false, pressed, used);
+            check(from_before && still && pressed == in.buttons && out.buttons == in.buttons && used,
+                  "the controller: down from before is no press and moves nothing, until let go");
+            // VISE's menu opens (it keeps the D-pad, A, B and X), and B closes it.
+            in.buttons = XINPUT_GAMEPAD_LEFT_SHOULDER;
+            in.x = 0.8;
+            out = pad_frame(f, in, true, true, pressed, used);
+            const bool menu = pressed == 0 && out.buttons == 0 && out.x == 0.0 && !out.any && !used;
+            in.buttons = XINPUT_GAMEPAD_B;
+            in.x = 0.0;
+            out = pad_frame(f, in, true, false, pressed, used);
+            const bool closed = pressed == 0 && out.buttons == 0;
+            out = pad_frame(f, in, true, false, pressed, used);
+            const bool held_on = pressed == 0 && out.buttons == 0;
+            in.buttons = 0;
+            (void)pad_frame(f, in, true, false, pressed, used);
+            in.buttons = XINPUT_GAMEPAD_B;
+            (void)pad_frame(f, in, true, false, pressed, used);
+            check(menu && closed && held_on && pressed == XINPUT_GAMEPAD_B,
+                  "VISE's menu open: nothing; the B that closed it is no press until let go");
+            // The right stick pushed when the window opens, then let back.
+            PadFrames g2;
+            in = PadRead{};
+            in.y = 0.9;
+            out = pad_frame(g2, in, false, false, pressed, used);
+            const bool stick_held = out.y == 0.0 && !used;
+            out = pad_frame(g2, in, true, false, pressed, used);
+            const bool stick_still = out.y == 0.0 && !used;
+            in.y = 0.0;
+            (void)pad_frame(g2, in, true, false, pressed, used);
+            in.y = 0.9;
+            out = pad_frame(g2, in, true, false, pressed, used);
+            const bool stick_new = out.y == 0.9 && used;
+            out = pad_frame(g2, in, true, false, pressed, used);
+            check(stick_held && stick_still && stick_new && out.y == 0.9 && !used,
+                  "the right stick pushed from before moves nothing until back; a new push moves (and is used once)");
+        }
+
+        XINPUT_STATE probe{};
+        (void)ask_pad(0, &probe);
+        HMODULE self = GetModuleHandleW(nullptr);
+        HMODULE xinput = GetModuleHandleW(L"xinput1_4.dll");
+        void* const xinput_fn = xinput ? reinterpret_cast<void*>(GetProcAddress(xinput, "XInputGetState")) : nullptr;
+        const auto slots = import_slots(self, "xinput1_4.dll", "XInputGetState", xinput_fn);
+        check(slots.size() == 1 && *slots.front() == xinput_fn, "the test's XInputGetState entry is found");
+        check(!g_pad_ok.load() && read_pads().buttons == 0 && !read_pads().any && !pad_live(),
+              "before: no controller read");
+        check(hold_pad(self).empty() && g_pad_ok.load() && !slots.empty() &&
+                  *slots.front() == reinterpret_cast<void*>(&held_xinput) && hold_pad(self).empty() &&
+                  g_pad_slots.size() == 1 && g_xinput.load() == reinterpret_cast<XInputFn>(xinput_fn),
+              "the controller's entry points at the hold, once");
+        const XInputFn real = g_xinput.load();
+        g_xinput.store(&fake_xinput);
+        constexpr WORD kDown = XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_RIGHT_THUMB;
+        g_fake_buttons = kDown;
+        g_fake_rx = 20000;
+        g_pad_mode.store(0);
+        XINPUT_STATE pad_state{};
+        DWORD got = ask_pad(0, &pad_state);
+        check(got == ERROR_SUCCESS && pad_state.Gamepad.wButtons == kDown && pad_state.Gamepad.sThumbRX == 20000 &&
+                  g_pad_seen[0].load() && g_pad_mode.load() == 1 && pad_live(),
+              "not held: the controller as it is; its slot seen, it counts as used, and VODKA asks through the plugin");
+        const uint64_t asked = g_pad_asked.load();
+        g_pad_asked.store(GetTickCount64() - kPadAskedMs - 1);
+        const bool stale = !pad_live();
+        g_pad_asked.store(asked);
+        check(stale && pad_live(), "VODKA not asking lately (SDL3.dll reads them): no controller for the window");
+        const DWORD packet = pad_state.dwPacketNumber;
+        XINPUT_STATE none{};
+        check(ask_pad(1, &none) == ERROR_DEVICE_NOT_CONNECTED && !g_pad_seen[1].load(),
+              "a slot without one: as Windows says");
+        kbm_used();
+        g_fake_rx = 0;
+        (void)ask_pad(0, &pad_state);
+        check(g_pad_mode.load() == 0, "the same buttons held, nothing new: still the keyboard's");
+        g_fake_rx = 20000;
+        hold_input(60000);
+        got = ask_pad(0, &pad_state);
+        check(got == ERROR_SUCCESS && pad_state.Gamepad.wButtons == 0 && pad_state.Gamepad.sThumbRX == 0 &&
+                  pad_state.dwPacketNumber != packet,
+              "held: nothing down, under a packet number of its own");
+        const DWORD held_packet = pad_state.dwPacketNumber;
+        const PadRead window = read_pads();
+        check(window.any && window.buttons == kDown && window.x > 0.4 && window.y == 0.0 && window.held,
+              "held: the window reads the controller itself");
+        let_go();
+        take_buttons(kPadOpen, 60000);
+        got = ask_pad(0, &pad_state);
+        check(got == ERROR_SUCCESS && pad_state.Gamepad.wButtons == XINPUT_GAMEPAD_A && pad_state.Gamepad.sThumbRX == 20000 &&
+                  pad_state.dwPacketNumber != held_packet,
+              "the card: only the right stick's click kept");
+        g_take_until.store(0);
+        got = ask_pad(0, &pad_state);
+        check(got == ERROR_SUCCESS && pad_state.Gamepad.wButtons == XINPUT_GAMEPAD_A,
+              "the card gone: the click it took stays kept while held");
+        g_fake_buttons = XINPUT_GAMEPAD_A;
+        (void)ask_pad(0, &pad_state);
+        g_fake_buttons = kDown;
+        got = ask_pad(0, &pad_state);
+        check(got == ERROR_SUCCESS && pad_state.Gamepad.wButtons == kDown, "let go and clicked again: all of it");
+        g_fake_buttons = XINPUT_GAMEPAD_Y;
+        g_fake_rx = 0;
+        g_fake_lx = 30000;
+        g_fake_lt = 255;
+        const bool other = !read_pads().held;
+        g_fake_buttons = XINPUT_GAMEPAD_B;
+        const bool b = read_pads().held;
+        g_fake_buttons = 0;
+        g_fake_rx = -20000;
+        const bool rs = read_pads().held;
+        g_fake_rx = 0;
+        g_fake_lx = 0;
+        g_fake_lt = 0;
+        check(other && b && rs && !read_pads().held,
+              "held once it closes: the window's buttons and the right stick, not Y, the left stick or a trigger");
+        // VISE's menu keeps the controller's buttons (its stand-in says which).
+        const bool vise_none = !pad_taken_by_vise();
+        g_pad_mask.store(&fake_mask);
+        g_fake_mask = 0;
+        const bool vise_closed = !pad_taken_by_vise();
+        g_fake_mask = XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_B;
+        const bool vise_open = pad_taken_by_vise();
+        g_fake_mask = 0;
+        check(vise_none && vise_closed && vise_open, "VISE's menu open: it has the controller");
+        g_xinput.store(real);
+        unhold_pad();
+        check(!slots.empty() && *slots.front() == xinput_fn && g_pad_slots.empty() && !g_pad_ok.load() &&
+                  !read_pads().any,
+              "put back: the entry as it was, and the controller no longer read");
+    }
 
     remove_folder(folder);
     check(GetFileAttributesW(folder.c_str()) == INVALID_FILE_ATTRIBUTES, "test folder removed");

@@ -392,9 +392,11 @@ int main(int argc, char** argv)
     check(g_tick != nullptr, "tick registered");
     const std::string ini = read_text(ini_path);
     check(ini.rfind("camera=1\r\npictures=" + photos + "\r\n", 0) == 0 && has(ini, "\r\ngallery_key=P\r\n") &&
-              has(ini, "\r\nmove_left_key=J\r\n") && has(ini, "\r\nzoom_in_key=O\r\n") &&
-              has(ini, "\r\ncancel_key=N\r\n") && !has(ini, "adjust"),
-          "the settings file keeps its own lines and gets 1.4.1's added");
+              has(ini, "\r\nmove_left_key=Left\r\n") && has(ini, "\r\nmove_down_key=Down\r\n") &&
+              has(ini, "\r\nzoom_out_key=\r\nzoom_in_key=\r\n") &&
+              has(ini, "\r\nfit_key=F\r\nset_key=Space\r\ncancel_key=R\r\n") && !has(ini, "adjust"),
+          "the settings file keeps its own lines and gets the window's keys added (arrows, F, Space, R; no zoom "
+          "keys)");
     check(has(g_log, "camera photos from '") && has(g_log, "7952987A\\storage'") && has(g_log, "pictures from '"),
           "the log says where photos come from");
 
