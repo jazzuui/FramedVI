@@ -1,0 +1,9 @@
+# What src\build.cmd and src\test\build_test.cmd build
+*.asi
+*.exe
+*.dll
+*.obj
+*.exp
+*.lib
+*.pdb
+*.ilk
