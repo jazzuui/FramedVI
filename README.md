@@ -14,9 +14,9 @@ A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1
 ## What you need
 
 - GTA VI for Xbox, build 1.0.2.1, played through VODKA (tested with the launcher's VODKA 0.7.6).
-- VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. The plugin was tested with VISE 0.7.0. VISE 0.9.0 keeps the calls it uses, but the two haven't been tried together in the game.
+- VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. The plugin was tested in the game with VISE 0.9.0 and 0.7.0, as they come from [VISE's releases](https://github.com/letilav0/VISE/releases).
 
-VODKA itself is not changed.
+Phone Wallpaper adds one file to VISE's `plugins` folder and replaces none of VISE's files. VODKA itself is not changed either.
 
 ## Installing
 
@@ -66,7 +66,7 @@ newest photo → older photos → the phone's own wallpaper → newest photo aga
 
 A photo taken since your last tap always comes first, so you can take a photo, go back to the home screen and tap Wallpaper. A short tip names the photo by when it was taken. The tile shows the middle of each photo; to show another part, set the photo from the Gallery.
 
-The tile sits after the phone's own apps. With other mods' tiles it can be on a later page of the home screen.
+The tile sits after the phone's own apps. With other mods' tiles it can be on a later page of the home screen, which VISE's Next Page tile turns to.
 
 ## The game's own wallpapers
 
@@ -100,7 +100,7 @@ A key is a letter, a digit, Num0-Num9, F1-F4, F11-F24, Delete, Home, End, PageUp
 
 ## Files
 
-- `<VODKA>\plugins\PhoneWallpaper.asi`: the plugin. `<VODKA>` is the folder with `vodka.exe` and `vise_core.dll`.
+- `<VODKA>\plugins\PhoneWallpaper.asi`: the plugin, the only file it puts in VODKA's folder. `<VODKA>` is the folder with `vodka.exe` and VISE's `vise_core.dll`.
 - In `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`, made at the first start:
   - `PhoneWallpaper.ini`: the settings;
   - `modsettings.ini`: how the Mod Settings page shows this plugin and its keys;
@@ -124,7 +124,7 @@ Delete `PhoneWallpaper.asi` from VODKA's `plugins` folder and, if you like, the 
 You need Visual Studio 2022 (or its Build Tools) with C++.
 
 - `src\build.cmd` builds `PhoneWallpaper.asi` and `phone_wallpaper_test.exe`, a console test of the parts that need no game. Given a picture and an output path, the test also draws the window into pictures.
-- `src\test\build_test.cmd` builds `fake_host.exe` and a stand-in `vise_core.dll`, which drive the plugin the way VISE does.
+- `src\test\build_test.cmd` builds `fake_host.exe` and a stand-in `vise_core.dll`, which drive the plugin the way VISE does. They are for this test only. The stand-in has the name of VISE's core because the plugin finds VISE by that name; it stays in `src\test` and never goes beside `vodka.exe`.
 
 `src\include` holds VISE's headers (`vise.h` and `vise\game_ui.hpp`, under VISE's license in `VISE-LICENSE.txt`) and `modsettings.hpp`, the small header the plugin uses to put its keys on the Mod Settings page.
 
