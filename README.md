@@ -3,7 +3,7 @@
 A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1, played on PC through VODKA). It puts the photos you take with the phone's camera on the phone as its wallpaper.
 
 > [!WARNING]
-> **This mod needs more testing, and it may not work correctly.** So far it has been tried with one set of mods, and with a controller only simulated through XInput (not yet a physical one). Other mods, other versions of VODKA or VISE, or other keyboards and controllers may not work with it. If something goes wrong, [remove it](#removing-it).
+> Phone Wallpaper has been tested with one set of mods, and with a controller simulated through XInput (not yet with a physical one). It may not work with other mods, other versions of VODKA or VISE, or other keyboards and controllers. If something goes wrong, [remove it](#removing-it).
 
 ![The phone's home screen with a camera photo as its wallpaper](docs/phone-home.jpg)
 
