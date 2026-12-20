@@ -1,7 +1,9 @@
 // Drives PhoneWallpaper.asi the way VISE does (init, ticks, shutdown) against
 // the stand-in vise_core.dll beside it. Usage:
-//   fake_host <PhoneWallpaper.asi> <picture .png> <photo .jpg, 960x536> <scratch folder>
+//   fake_host <PhoneWallpaper.asi> <photo .jpg, 960x536> <scratch folder>
 // The .jpg goes into a stand-in camera gallery the way the game keeps photos.
+// 1.7.0 has no Wallpaper tile: a photo is set by the plugin itself, as the
+// one chosen in an earlier run (state.ini), once the phone opens.
 #define WIN32_LEAN_AND_MEAN
 #define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
@@ -129,19 +131,6 @@ void write_text(const std::string& path, const std::string& text)
     }
 }
 
-void set_stamp(const std::string& path, int minutes_ago)
-{
-    HANDLE f = CreateFileA(path.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr,
-                           OPEN_EXISTING, 0, nullptr);
-    FILETIME now;
-    GetSystemTimeAsFileTime(&now);
-    ULARGE_INTEGER t{{now.dwLowDateTime, now.dwHighDateTime}};
-    t.QuadPart -= static_cast<ULONGLONG>(minutes_ago) * 60ull * 10000000ull;
-    FILETIME ft{t.LowPart, t.HighPart};
-    SetFileTime(f, nullptr, nullptr, &ft);
-    CloseHandle(f);
-}
-
 // A gallery file laid out the way the game writes one (GTA V's Snapmatic
 // layout: ASAV header, JPEG, JSON, TITL, DESC, JEND).
 std::string gallery_file(const std::string& jpeg, uint64_t uid, uint64_t creat, uint32_t width, uint32_t height)
@@ -197,7 +186,6 @@ alignas(16) uint64_t g_home_b[32];
 alignas(16) uint64_t g_home_c[32];
 constexpr uint64_t kOwnA = 0x1111222233334444ull;
 constexpr uint64_t kOwnB = 0x5555666677778888ull;
-constexpr uint64_t kStock = 0xC58E8A5D46542B25ull;
 
 bool has(const std::string& text, const char* part)
 {
@@ -316,42 +304,49 @@ void game_writes(FakeHome& home, uint64_t key)
 
 int main(int argc, char** argv)
 {
-    if (argc < 5) {
-        std::printf("usage: fake_host <PhoneWallpaper.asi> <picture.png> <photo.jpg> <scratch folder>\n");
+    if (argc < 4) {
+        std::printf("usage: fake_host <PhoneWallpaper.asi> <photo.jpg> <scratch folder>\n");
         return 2;
     }
-    const std::string scratch = argv[4];
+    const std::string scratch = argv[3];
     const std::string mods = scratch + "\\mods";
-    const std::string photos = scratch + "\\photos";
     const std::string data = scratch + "\\data";
     const std::string gallery = data + "\\7952987A\\storage";
     const std::string ini_path = mods + "\\PhoneWallpaper\\PhoneWallpaper.ini";
     const std::string state_path = mods + "\\PhoneWallpaper\\state.ini";
-    for (const auto& dir : {scratch, mods, mods + "\\PhoneWallpaper", photos, data, data + "\\7952987A", gallery})
+    for (const auto& dir : {scratch, mods, mods + "\\PhoneWallpaper", data, data + "\\7952987A", gallery})
         CreateDirectoryA(dir.c_str(), nullptr);
-    CopyFileA(argv[2], (photos + "\\photo-1.png").c_str(), FALSE);
-    CopyFileA(argv[2], (photos + "\\photo-2.png").c_str(), FALSE);
-    set_stamp(photos + "\\photo-1.png", 20);
-    set_stamp(photos + "\\photo-2.png", 10);
     // A camera photo taken 5 minutes ago, in both of the game's sizes (here
     // both files hold the same JPEG; the plugin takes the square one's).
-    const std::string jpeg = read_text(argv[3]);
+    const std::string jpeg = read_text(argv[2]);
     const uint64_t taken = static_cast<uint64_t>(std::time(nullptr)) - 300;
-    write_text(gallery + "\\GA412_5001", gallery_file(jpeg, 5001, taken, 960, 536));
-    write_text(gallery + "\\GA812_5001", gallery_file(jpeg, 5001, taken, 536, 536));
-    // The camera's photos and a folder of pictures.
-    write_text(ini_path, "camera=1\r\npictures=" + photos + "\r\n");
+    const auto put_photo = [&](const std::string& bytes) {
+        write_text(gallery + "\\GA412_5001", gallery_file(bytes, 5001, taken, 960, 536));
+        write_text(gallery + "\\GA812_5001", gallery_file(bytes, 5001, taken, 536, 536));
+    };
+    put_photo(jpeg);
+    // A settings file as 1.2.0 to 1.6.0 had them: camera and pictures (the
+    // Wallpaper tile's) go.
+    write_text(ini_path, "camera=1\r\npictures=" + scratch + "\\pictures\r\n");
     SetEnvironmentVariableA("LARP_MODS_DIR", mods.c_str());
     SetEnvironmentVariableA("LARP_DATA_DIR", data.c_str());
     g_home_a[0x50 / 8] = kOwnA;
     g_home_b[0x50 / 8] = kOwnB;
     g_home_c[0x50 / 8] = 0;   // the game has not put one there
+    // The photo chosen in an earlier run, as state.ini keeps it, with `own`
+    // (the phone's own wallpaper's line, or nothing).
+    const uint64_t taken_ticks = (taken + 11644473600ull) * 10000000ull;
+    const auto photo_state_with = [&](const char* own) {
+        char text[256];
+        std::snprintf(text, sizeof text, "current=camera:5001\r\ncurrent_stamp=%llu\r\n%s",
+                      static_cast<unsigned long long>(taken_ticks), own);
+        return std::string(text);
+    };
 
     HMODULE core = LoadLibraryA("vise_core.dll");
     check(core != nullptr, "stand-in vise_core.dll loads");
     if (!core)
         return 1;
-    auto tap = get<void (*)()>(core, "fake_tap");
     auto open = get<void (*)(int)>(core, "fake_open");
     auto not_ready = get<void (*)(int)>(core, "fake_not_ready");
     auto wallpaper = get<uint64_t (*)()>(core, "fake_wallpaper");
@@ -391,19 +386,18 @@ int main(int argc, char** argv)
           "plugin info filled");
     check(g_tick != nullptr, "tick registered");
     const std::string ini = read_text(ini_path);
-    check(ini.rfind("camera=1\r\npictures=" + photos + "\r\n", 0) == 0 && has(ini, "\r\ngallery_key=P\r\n") &&
+    check(!has(ini, "camera") && !has(ini, "pictures") && has(ini, "\r\ngallery_key=P\r\n") &&
               has(ini, "\r\nmove_left_key=Left\r\n") && has(ini, "\r\nmove_down_key=Down\r\n") &&
               has(ini, "\r\nzoom_out_key=\r\nzoom_in_key=\r\n") &&
               has(ini, "\r\nfit_key=F\r\nset_key=Space\r\ncancel_key=R\r\n") && !has(ini, "adjust"),
-          "the settings file keeps its own lines and gets the window's keys added (arrows, F, Space, R; no zoom "
-          "keys)");
-    check(has(g_log, "camera photos from '") && has(g_log, "7952987A\\storage'") && has(g_log, "pictures from '"),
+          "the settings file loses camera and pictures (the tile's) and gets the window's keys (arrows, F, "
+          "Space, R; no zoom keys)");
+    check(has(g_log, "camera photos from '") && has(g_log, "7952987A\\storage'") && !has(g_log, "pictures from"),
           "the log says where photos come from");
 
     run(0.5);
-    check(app_id() == 7, "tile added (queued while the home is closed)");
-    check(rgba_calls() == 1 && last_w() == 128 && last_h() == 128, "icon handed over first");
-    check(wallpaper_sets() == 0, "no wallpaper set before a tap (no earlier choice)");
+    check(app_id() == 0 && rgba_calls() == 0, "no tile on the phone, and no icon (1.7.0)");
+    check(wallpaper_sets() == 0, "nothing set (no earlier choice)");
 
     // The phone opens: its own wallpaper is read from the home object.
     core_logs_home(g_home_a);
@@ -412,58 +406,13 @@ int main(int argc, char** argv)
     check(has(g_log, "the phone's own wallpaper: 0x1111222233334444"),
           "the phone's own wallpaper read when the phone opens");
     check(has(read_text(state_path), "own=0x1111222233334444"), "and kept in state.ini");
-    check(wallpaper_sets() == 0, "reading it sets nothing");
-
-    tap();
-    run(1.0);
-    check(wallpaper() == key_for("phone_wallpaper_a"), "tap 1: the newest, the camera photo, set");
-    check(last_w() == 343 && last_h() == 536, "tap 1: the 960x536 photo cut to the phone's shape (343x536)");
-    check(has(last_tip(), "Wallpaper: camera photo, ") && has(last_tip(), "(1 of 3)"),
-          "tap 1: the tip names it by when it was taken");
-    check(has(read_text(state_path), "current=camera:5001"), "tap 1: choice saved");
-
-    tap();
-    run(1.0);
-    check(wallpaper() == key_for("phone_wallpaper_b"), "tap 2: the next older, a picture, set (the other slot)");
-    check(last_w() == 691 && last_h() == 1080, "tap 2: cut to the phone's shape (691x1080)");
-    check(has(last_tip(), "photo-2.png (2 of 3)"), "tap 2: tip names it");
     run(5.0);
-    check(live() == 3, "tap 2: the icon and two pictures of ours, no more");
-
-    tap();
-    run(1.0);
-    check(has(last_tip(), "photo-1.png (3 of 3)"), "tap 3: the oldest");
-
-    tap();
-    run(0.5);
-    check(wallpaper() == kOwnA, "tap 4: the phone's own wallpaper, as read");
-    run(5.0);
-    check(live() == 3, "tap 4: the two pictures are kept for the next picks");
-    check(has(read_text(state_path), "current=\r\n"), "tap 4: the phone's own saved");
-
-    tap();
-    run(1.0);
-    check(wallpaper() == key_for("phone_wallpaper_a"), "tap 5: round to the newest again (first slot)");
-
-    // A new picture goes first.
-    CopyFileA(argv[2], (photos + "\\photo-3.png").c_str(), FALSE);
-    set_stamp(photos + "\\photo-3.png", 1);
-    tap();
-    run(1.0);
-    check(has(last_tip(), "photo-3.png (1 of 4)"), "a new picture goes first");
-
-    // Quick taps: only the last choice is shown.
-    const int sets_before = wallpaper_sets();
-    tap();
-    tap();
-    run(1.5);
-    check(has(last_tip(), "photo-2.png (3 of 4)"), "two quick taps land two steps on");
-    check(wallpaper_sets() - sets_before <= 2, "quick taps set at most one picture each");
-
+    check(wallpaper_sets() == 0 && app_id() == 0 && live() == 0, "reading it sets nothing, and still no tile");
     shutdown(&host);
     check(g_unregistered == 1, "shutdown unregisters the tick");
 
-    // --- second run: the choice comes back once the phone opens ---
+    // --- second run: the photo chosen in an earlier run comes back once the phone opens ---
+    write_text(state_path, photo_state_with("own=0x1111222233334444\r\n"));
     open(0);
     not_ready(3);
     const int sets = wallpaper_sets();
@@ -476,44 +425,43 @@ int main(int argc, char** argv)
     run(0.3);
     check(has(g_log, "the phone's own wallpaper: 0x5555666677778888"),
           "the phone's own wallpaper read again (another home)");
-    check(wallpaper_sets() == sets + 1 &&
-              has(g_log, "'photo-2.png' (691x1080 from 1920x1080), set again from the last run"),
-          "then photo-2.png is set again (no tip)");
-    check(has(read_text(state_path), "own=0x5555666677778888"), "the new own key is kept");
+    check(wallpaper_sets() == sets + 1 && wallpaper() == key_for("phone_wallpaper_a") &&
+              has(g_log, "'camera:5001' (343x536 from 960x536), set again from the last run") &&
+              last_w() == 343 && last_h() == 536,
+          "then the camera photo is set again from its gallery file, cut to the phone's shape");
+    check(std::string(last_tip()).empty(), "with no tip");
+    const std::string state2 = read_text(state_path);
+    check(has(state2, "own=0x5555666677778888") && has(state2, "current=camera:5001\r\n") &&
+              !has(state2, "newest_stamp"),
+          "state.ini: the new own key, the photo still chosen, no newest_stamp (the tile's)");
+    run(5.0);
+    check(live() == 1, "one picture of ours");
     shutdown(&host);
 
     // --- an unreadable choice ---
     open(0);
-    write_text(photos + "\\photo-2.png", "not a picture");
-    set_stamp(photos + "\\photo-2.png", 10);
+    put_photo("not a JPEG");
     info = {};
     check(init(&host, &info) == VISE_OK, "third init ok");
     const int sets3 = wallpaper_sets();
     run(2.0);
-    check(wallpaper_sets() == sets3, "an unreadable file is not set");
-    check(has(g_log, "could not read 'photo-2.png'"), "and it is logged");
+    check(wallpaper_sets() == sets3, "an unreadable photo is not set");
+    check(has(g_log, "could not read 'camera:5001'"), "and it is logged");
     shutdown(&host);
+    put_photo(jpeg);
 
     // --- a VISE that cannot hand out its log: the choice is set at once ---
-    CopyFileA(argv[2], (photos + "\\photo-2.png").c_str(), FALSE);
-    set_stamp(photos + "\\photo-2.png", 10);
     g_log_read = false;
     info = {};
     check(init(&host, &info) == VISE_OK, "fourth init ok (no log_read)");
     const int sets4 = wallpaper_sets();
     run(1.5);
     check(wallpaper_sets() == sets4 + 1, "without log_read the last choice is set with the phone closed");
-    tap();   // photo-2 -> photo-1
-    run(1.0);
-    check(has(last_tip(), "photo-1.png (4 of 4)"), "the next older follows");
-    tap();   // photo-1 is the oldest: next is the phone's own
-    run(0.5);
-    check(wallpaper() == kOwnB, "the phone's own is the key read in an earlier run");
     shutdown(&host);
     g_log_read = true;
 
     // --- the home object has no wallpaper yet: the wait ends after a while ---
-    write_text(state_path, "current=photo-2.png\r\ncurrent_stamp=0\r\nnewest_stamp=0\r\n");
+    write_text(state_path, photo_state_with(""));
     info = {};
     check(init(&host, &info) == VISE_OK, "fifth init ok");
     const int sets5 = wallpaper_sets();
@@ -524,55 +472,25 @@ int main(int argc, char** argv)
     run(1.5);
     check(wallpaper_sets() == sets5 + 1, "then the last choice is set anyway");
     check(has(g_log, "the phone's own wallpaper could not be read"), "and that is logged");
-    // newest_stamp 0: photo-3 counts as new, so the taps go photo-3, the
-    // camera photo, photo-2, photo-1, then the phone's own (never read in
-    // this state.ini).
-    for (int i = 0; i < 4; ++i) {
-        tap();
-        run(1.0);
-    }
-    check(has(last_tip(), "photo-1.png (4 of 4)"), "taps reach the oldest picture");
-    tap();
-    run(0.5);
-    check(wallpaper() == kStock, "the phone's own falls back to phone_home_background_01");
     shutdown(&host);
 
-    // --- a camera photo chosen last time comes back; once deleted, it is skipped ---
-    {
-        const uint64_t taken_ticks = (taken + 11644473600ull) * 10000000ull;
-        char state[256];
-        std::snprintf(state, sizeof state, "current=camera:5001\r\ncurrent_stamp=%llu\r\nnewest_stamp=%llu\r\n",
-                      static_cast<unsigned long long>(taken_ticks),
-                      // newer than every file here: no picture counts as new
-                      static_cast<unsigned long long>(taken_ticks + 10ull * 60 * 10000000));
-        write_text(state_path, state);
-    }
-    open(0);
-    info = {};
-    check(init(&host, &info) == VISE_OK, "sixth init ok");
-    core_logs_home(g_home_b);
-    open(1);
-    run(1.0);
-    check(has(g_log, "'camera:5001' (343x536 from 960x536), set again from the last run") &&
-              last_w() == 343 && last_h() == 536,
-          "the camera photo is set again from its gallery file");
+    // --- the photo deleted from the gallery since: nothing is set ---
+    write_text(state_path, photo_state_with("own=0x5555666677778888\r\n"));
     DeleteFileA((gallery + "\\GA412_5001").c_str());
     DeleteFileA((gallery + "\\GA812_5001").c_str());
-    tap();
-    run(1.0);
-    check(has(last_tip(), "photo-2.png (2 of 3)"), "the photo deleted from the gallery: the next older follows");
-    shutdown(&host);
-
-    // --- no photos at all ---
-    write_text(ini_path, "camera=1\r\npictures=\r\n");
-    write_text(state_path, "");
+    open(0);
+    g_log.clear();
     info = {};
-    check(init(&host, &info) == VISE_OK, "seventh init ok");
-    tap();
-    run(0.5);
-    check(has(last_tip(), "no photos yet"), "an empty gallery says so");
+    check(init(&host, &info) == VISE_OK, "sixth init ok");
+    const int sets6 = wallpaper_sets();
+    core_logs_home(g_home_b);
+    open(1);
+    run(1.5);
+    check(wallpaper_sets() == sets6 && has(g_log, "'camera:5001' is gone; the phone keeps its own wallpaper"),
+          "a photo deleted from the gallery is not set, and that is logged");
     shutdown(&host);
     check(g_hooks == 0, "without the game's image nothing is hooked");
+    put_photo(jpeg);
 
     // --- 1.5.1: a wallpaper chosen in the phone's Settings app takes the photo's place ---
     make_image();
@@ -582,15 +500,7 @@ int main(int argc, char** argv)
     host.unregister_hook = &host_unregister_hook;
     auto vise_notify = get<void (*)(NotifyFn, uint64_t)>(core, "fake_vise_notify");
     check(vise_notify != nullptr, "the stand-in core calls the hooked function as VISE does");
-    write_text(gallery + "\\GA412_5001", gallery_file(jpeg, 5001, taken, 960, 536));
-    write_text(gallery + "\\GA812_5001", gallery_file(jpeg, 5001, taken, 536, 536));
-    write_text(ini_path, "camera=1\r\npictures=" + photos + "\r\n");
-    const uint64_t taken_ticks = (taken + 11644473600ull) * 10000000ull;
-    char photo_state[256];
-    std::snprintf(photo_state, sizeof photo_state,
-                  "current=camera:5001\r\ncurrent_stamp=%llu\r\nnewest_stamp=%llu\r\nown=0x1111222233334444\r\n",
-                  static_cast<unsigned long long>(taken_ticks),
-                  static_cast<unsigned long long>(taken_ticks + 10ull * 60 * 10000000));
+    const std::string photo_state = photo_state_with("own=0x1111222233334444\r\n");
     const uint64_t photo_a = key_for("phone_wallpaper_a");
     const uint64_t photo_b = key_for("phone_wallpaper_b");
     const auto is_photo = [&](uint64_t key) { return key == photo_a || key == photo_b; };
@@ -644,11 +554,24 @@ int main(int argc, char** argv)
     game_writes(g_homes[3], kOwnB);
     run(0.3);
     check(count(g_log, "Settings app chose") == 1 && wallpaper() == kOwnB, "the same key again changes nothing");
-    // A tap sets a photo over B; the home builds with B: the photo stays; A chosen: A shows.
-    tap();
+    shutdown(&host);
+    check(g_unhooks == 1, "shutdown takes the hook off");
+
+    // --- the photo over B, the phone's own then: the home builds with B, the
+    // photo stays; A chosen in the Settings app: A shows ---
+    write_text(state_path, photo_state_with("own=0x5555666677778888\r\n"));
+    open(0);
+    g_log.clear();
+    info = {};
+    check(init(&host, &info) == VISE_OK, "eighth init again ok (the photo over B)");
+    core_logs_home(g_homes[3].fields);
+    game_writes(g_homes[3], kOwnB);
+    open(1);
     run(1.0);
     const uint64_t shown2 = wallpaper();
-    check(is_photo(shown2), "a tap sets a photo again");
+    check(is_photo(shown2), "the photo is set again over B");
+    vise_writes(g_homes[3], shown2);
+    run(0.2);
     core_logs_home(g_homes[4].fields);
     vise_writes(g_homes[4], shown2);
     game_writes(g_homes[4], kOwnB);
@@ -660,7 +583,7 @@ int main(int argc, char** argv)
     game_writes(g_homes[5], kOwnA);
     vise_writes(g_homes[5], shown2);
     run(0.3);
-    check(wallpaper() == kOwnA && count(g_log, "the photo makes way") == 2,
+    check(wallpaper() == kOwnA && count(g_log, "the photo makes way") == 1,
           "A chosen in the Settings app takes the photo's place");
     // The home's memory taken by another object: its field is not followed.
     g_homes[5].klass = reinterpret_cast<uint64_t>(&g_other_class);
@@ -672,9 +595,9 @@ int main(int argc, char** argv)
     // VISE writing another key there (another mod's wallpaper): not the game's choice.
     vise_writes(g_homes[5], 0x7777777777777777ull);
     run(0.3);
-    check(wallpaper() == kOwnA && count(g_log, "Settings app chose") == 2, "VISE's own writes are not the game's");
+    check(wallpaper() == kOwnA && count(g_log, "Settings app chose") == 1, "VISE's own writes are not the game's");
     shutdown(&host);
-    check(g_unhooks == 1, "shutdown takes the hook off");
+    check(g_unhooks == 2, "shutdown takes the hook off again");
 
     // --- nothing of ours set: the phone's own follows the Settings app ---
     write_text(state_path, "current=\r\nown=0x1111222233334444\r\n");
@@ -692,15 +615,6 @@ int main(int argc, char** argv)
     run(0.3);
     check(wallpaper_sets() == sets9, "nothing of ours set: nothing is set");
     check(has(read_text(state_path), "own=0x5555666677778888"), "the phone's own follows the Settings app (B)");
-    uint64_t own_shown = 0;
-    for (int i = 0; i < 8 && !own_shown; ++i) {
-        const int before = wallpaper_sets();
-        tap();
-        run(1.5);
-        if (wallpaper_sets() > before && !is_photo(wallpaper()))
-            own_shown = wallpaper();
-    }
-    check(own_shown == kOwnB, "the Wallpaper tile goes back to the phone's own as chosen in Settings (B)");
     shutdown(&host);
 
     // --- the phone's own unread when the photo came back: the first key the game writes is learned ---
@@ -825,13 +739,26 @@ int main(int argc, char** argv)
     run(0.3);
     check(count(g_log, "chose the phone's own") == 1 && wallpaper() == kOwnA,
           "11: chosen again with no photo set: nothing more");
-    // A photo again (the tile); in Settings the ticked one is chosen and the
-    // phone goes back home before the next tick: it still counts.
-    screen(1, 14, 7, 0);
-    tap();
+    shutdown(&host);
+
+    // --- 11b: the photo again (from the last run); in Settings the ticked
+    // one is chosen and the phone goes back home before the next tick: it
+    // still counts ---
+    write_text(state_path, photo_state);   // the photo; the phone's own A
+    open(0);
+    screen(0, -1, 0, 0);
+    g_log.clear();
+    info = {};
+    check(init(&host, &info) == VISE_OK, "eleventh init again ok");
+    core_logs_home(g_homes[1].fields);
+    game_writes(g_homes[1], kOwnA);
+    open(1);
+    screen(1, -1, 0, 0);
     run(1.0);
     const uint64_t shown5 = wallpaper();
-    check(is_photo(shown5), "11: a tap sets a photo again");
+    check(is_photo(shown5), "11b: the photo is set again from the last run");
+    vise_writes(g_homes[1], shown5);
+    run(0.2);
     screen(1, 13, kSettingsTile, 0);
     run(0.2);
     screen(1, -1, 0, 0);
@@ -839,8 +766,8 @@ int main(int argc, char** argv)
     game_and_vise(g_homes[1], kOwnA, shown5);
     screen(1, 13, kSettingsTile, 0);
     run(0.3);
-    check(wallpaper() == kOwnA && count(g_log, "chose the phone's own") == 2,
-          "11: chosen just before going back home: it counts");
+    check(wallpaper() == kOwnA && count(g_log, "chose the phone's own") == 1,
+          "11b: chosen just before going back home: it counts");
     // The phone closes and opens again: the home builds with A, nothing new.
     screen(0, -1, 0, 0);
     open(0);
@@ -850,7 +777,7 @@ int main(int argc, char** argv)
     open(1);
     screen(1, -1, 0, 0);
     run(0.6);
-    check(wallpaper() == kOwnA && count(g_log, "makes way") == 2, "11: the phone again: the phone's own, nothing new");
+    check(wallpaper() == kOwnA && count(g_log, "makes way") == 1, "11b: the phone again: the phone's own, nothing new");
     shutdown(&host);
     grid(0, 0, 0);
 

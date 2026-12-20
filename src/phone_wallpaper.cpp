@@ -1,20 +1,20 @@
 // PhoneWallpaper.asi: phone wallpapers from your photos. A VISE native plugin
 // for GTA VI (1.0.2.1) running under VODKA.
 //
-// Adds a "Wallpaper" tile to the phone's home grid. Each tap sets the next
-// photo as the phone's wallpaper: the newest first (a photo taken since the
-// last tap goes straight to it), then older ones, then the phone's own
-// wallpaper, then round again.
+// Sets a photo of yours as the phone's wallpaper from the phone's Gallery
+// app: the wallpaper window (below) shows the part of it the phone will show.
+// 1.2.0 to 1.6.0 also put a "Wallpaper" tile on the phone's home grid that
+// went through the photos a tap at a time; 1.7.0 has no tile, nor its
+// settings (camera, pictures: an older settings file loses them).
 //
 // Photos: the ones taken with the phone's Camera app. The game keeps its
 // gallery in the title's storage folder,
 //   %LOCALAPPDATA%\larp\data\7952987A\storage (LARP_DATA_DIR moves it),
 // one file per photo and size (see "gallery" below); of a photo's sizes the
-// one that keeps the most of the phone screen's shape is used. A folder of
-// your own pictures (PNG, JPEG or BMP) can be offered as well (settings). A
-// picture is read, cut to the phone screen's shape (its middle) and scaled
-// on a thread of ours, then handed to VISE as pixels (picture_rgba): nothing
-// is written into the game's or VISE's folders.
+// one that keeps the most of the phone screen's shape is used. A photo is
+// read, cut to the part chosen (the phone screen's shape) and scaled on a
+// thread of ours, then handed to VISE as pixels (picture_rgba): nothing is
+// written into the game's or VISE's folders.
 //
 // Settings: <mods>\PhoneWallpaper\PhoneWallpaper.ini (written with its
 // defaults when missing); the picture chosen is kept in state.ini beside it
@@ -55,14 +55,13 @@
 // window and the card are drawn on VISE's overlay; the photo in it is a
 // canvas of VISE's (vise_core_get_ui_bridge).
 //
-// Mod Settings (1.5.0): the pause menu's Mod Settings page (ModSettings.asi;
-// Manage Mods, ManageMods.asi, from its 3.0.0) lists this mod and changes its
-// keys. modsettings.ini beside the settings
-// tells it which keys there are (written at start when it is missing or not
-// this version's); the page writes a changed key into PhoneWallpaper.ini, and
-// the keys are read again within half a second of the file changing (the
-// other settings still at the next start). The keys a setting can name are
-// the page's too (modsettings.hpp).
+// Manage Mods (since 1.5.0): the pause menu's Manage Mods page
+// (ManageMods.asi) lists this mod and changes its keys. modsettings.ini
+// beside the settings tells it which keys there are (written at start when
+// it is missing or not this version's); the page writes a changed key into
+// PhoneWallpaper.ini, and the keys are read again within half a second of
+// the file changing (the other settings still at the next start). The keys a
+// setting can name are the page's too (modsettings.hpp).
 //
 // The phone's own wallpaper: VISE has no call that gives it, and once a
 // wallpaper is set VISE writes that one over whatever the game puts there
@@ -118,7 +117,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr const char* kVersion = "1.6.0";
+constexpr const char* kVersion = "1.7.0";
 // phone_home_background_01, the phone's first stock wallpaper: "the phone's
 // own" when the one the game shows was never read.
 constexpr uint64_t kStockWallpaper = 0xC58E8A5D46542B25ull;
@@ -147,9 +146,6 @@ constexpr double kSettingsSettle = 0.5;
 // How long the phone stays open, in a run, before the wait for the phone's
 // own wallpaper ends without it.
 constexpr double kOwnWait = 2.0;
-constexpr const char* kAppName = "phone_wallpaper";
-constexpr const char* kAppLabel = "Wallpaper";
-constexpr const char* kIconName = "phone_wallpaper_icon";
 constexpr int32_t kNoticeTip = 0;
 // VISE refuses wallpaper pictures over 2048 px a side.
 constexpr uint32_t kMaxSide = 2048;
@@ -161,7 +157,7 @@ constexpr uint32_t kPreviewSide = 1024;
 constexpr double kPreviewPixels = 1024.0 * 1024.0;
 
 // Why a picture is being read.
-enum Why : uint8_t { kRestore = 0, kTap = 1, kGallery = 2 };
+enum Why : uint8_t { kRestore = 0, kGallery = 1 };
 
 // The wallpaper window's keys, in the settings' order.
 enum EditorKey : int { kLeft = 0, kRight, kUp, kDown, kZoomOut, kZoomIn, kFit, kSet, kCancel, kEditorKeys };
@@ -373,7 +369,7 @@ bool make_folders(const std::wstring& folder)
 // ----------------------------------------------------------- settings ----
 
 // The keys: gallery_key and the wallpaper window's. Read at start, and again
-// whenever PhoneWallpaper.ini changes (the pause menu's Mod Settings page
+// whenever PhoneWallpaper.ini changes (the pause menu's Manage Mods page
 // writes it): each read makes a new Keys, handed to the threads whole.
 struct Keys {
     uint32_t gallery = 'P';       // opens the wallpaper window (0: off)
@@ -385,31 +381,35 @@ struct Keys {
 };
 
 struct Settings {
-    bool camera = true;           // the photos of the phone's Camera app
-    std::wstring gallery;         // where the game keeps them
-    std::wstring pictures;        // a folder of the player's own pictures (empty: none)
+    std::wstring gallery;         // where the game keeps the Camera app's photos
     double aspect = 0.64;         // width / height of the part shown
     uint32_t max_height = 1280;   // the tallest a wallpaper is kept
-    bool tips = true;             // a tip naming the picture after each tap
+    bool tips = true;             // a tip naming the photo once it is set
     Keys keys;
 };
 
 const char kDefaultSettings[] =
     "; PhoneWallpaper (VISE plugin PhoneWallpaper.asi): settings, read at game start.\r\n"
     ";\r\n"
-    "; camera: 1 offers the photos taken with the phone's Camera app (the game keeps\r\n"
-    ";   them in %LOCALAPPDATA%\\larp\\data\\7952987A\\storage), 0 does not.\r\n"
-    "camera=1\r\n"
-    "; pictures: a folder of your own pictures (PNG, JPEG or BMP) to offer as well.\r\n"
-    ";   Empty: none.\r\n"
-    "pictures=\r\n"
     "; aspect: width / height of the part of each picture shown (its middle).\r\n"
     ";   The phone's screen is about 0.64.\r\n"
     "aspect=0.64\r\n"
     "; max_height: the tallest a wallpaper is kept, in pixels (up to 2048).\r\n"
     "max_height=1280\r\n"
-    "; tips: 1 shows a tip naming the picture after each tap, 0 does not.\r\n"
+    "; tips: 1 shows a tip naming the photo once it is set, 0 does not.\r\n"
     "tips=1\r\n";
+
+// What 1.2.0 to 1.6.0 had in that block too, for the Wallpaper tile (gone in
+// 1.7.0): the comments of camera and pictures (their lines go as well,
+// whatever they say), and the tips comment of then, with the one of now.
+const char kCameraComment160[] =
+    "; camera: 1 offers the photos taken with the phone's Camera app (the game keeps\r\n"
+    ";   them in %LOCALAPPDATA%\\larp\\data\\7952987A\\storage), 0 does not.\r\n";
+const char kPicturesComment160[] =
+    "; pictures: a folder of your own pictures (PNG, JPEG or BMP) to offer as well.\r\n"
+    ";   Empty: none.\r\n";
+const char kTipsLine160[] = "; tips: 1 shows a tip naming the picture after each tap, 0 does not.\r\n";
+const char kTipsLine[] = "; tips: 1 shows a tip naming the photo once it is set, 0 does not.\r\n";
 
 // Added in 1.3.0 (appended to a file an older version wrote); its comment as
 // 1.6.0 has it.
@@ -494,7 +494,7 @@ const char kAdjustSettings130[] =
     ";   zoom out and in, / fits the picture again. 0: off.\r\n";
 
 // `block` (settings a version adds to a file) without the lines of keys `text`
-// has already: a key the pause menu's Mod Settings page added at the end of
+// has already: a key the pause menu's Manage Mods page added at the end of
 // the file stays the one that counts.
 std::string missing_lines(const std::string& block, const std::string& text)
 {
@@ -517,6 +517,27 @@ std::string missing_lines(const std::string& block, const std::string& text)
     return out;
 }
 
+// `text` without the lines that set one of `keys`, whatever they say.
+std::string without_settings(const std::string& text, std::initializer_list<const wchar_t*> keys)
+{
+    std::string out;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        auto end = text.find('\n', start);
+        end = end == std::string::npos ? text.size() : end + 1;
+        const std::string line = text.substr(start, end - start);
+        start = end;
+        const auto eq = line.find('=');
+        if (!line.empty() && line[0] != ';' && eq != std::string::npos) {
+            const auto key = lower(trim(wide_line(line.substr(0, eq))));
+            if (std::any_of(keys.begin(), keys.end(), [&](const wchar_t* name) { return key == name; }))
+                continue;
+        }
+        out += line;
+    }
+    return out;
+}
+
 // The comment that starts a block of the window's keys (up to its first key).
 std::string keys_comment(const char* block)
 {
@@ -528,6 +549,16 @@ std::string keys_comment(const char* block)
 bool upgrade_settings(std::string& text)
 {
     const std::string before = text;
+    // 1.2.0 to 1.6.0's camera and pictures (the Wallpaper tile's): their
+    // comments as those versions wrote them, and their lines; the tips comment
+    // of now in place of theirs.
+    for (const char* comment : {kCameraComment160, kPicturesComment160}) {
+        if (const auto at = text.find(comment); at != std::string::npos)
+            text.erase(at, std::strlen(comment));
+    }
+    text = without_settings(text, {L"camera", L"pictures"});
+    if (const auto at = text.find(kTipsLine160); at != std::string::npos)
+        text.replace(at, std::strlen(kTipsLine160), kTipsLine);
     if (text.find("gallery_key") == std::string::npos) {
         if (!text.empty() && text.back() != '\n')
             text += "\r\n";
@@ -627,7 +658,7 @@ bool upgrade_settings(std::string& text)
 }
 
 // The keys a setting can name, and how the screen names them: shared with the
-// pause menu's Mod Settings page (ModSettings.asi), so the two agree on every
+// pause menu's Manage Mods page (ManageMods.asi), so the two agree on every
 // key (modsettings.hpp). A letter, a digit, Num0-Num9, F1-F24 (not F5-F10,
 // VODKA's), Delete, Home, End, PageUp, PageDown, an arrow (1.6.0), or the key
 // that types a character without Shift on the keyboard's layout (not VODKA's
@@ -724,12 +755,7 @@ Settings load_settings(const std::wstring& folder)
             write_file(path, std::string(kDefaultSettings) + kGallerySettings + kEditorSettings);
         }
     }
-    settings.camera = !is_off(lookup(pairs, L"camera", L"1"));
     settings.gallery = gallery_folder();
-    settings.pictures = lookup(pairs, L"pictures");
-    while (!settings.pictures.empty() &&
-           (settings.pictures.back() == L'\\' || settings.pictures.back() == L'/'))
-        settings.pictures.pop_back();
     const double aspect = _wtof(lookup(pairs, L"aspect", L"0.64").c_str());
     if (aspect >= 0.2 && aspect <= 5.0)
         settings.aspect = aspect;
@@ -741,7 +767,7 @@ Settings load_settings(const std::wstring& folder)
     return settings;
 }
 
-// What the pause menu's Mod Settings page (ModSettings.asi) shows of this mod:
+// What the pause menu's Manage Mods page (ManageMods.asi) shows of this mod:
 // modsettings.ini beside the settings (its form: modsettings.hpp). The keys
 // in the settings' order, with what each does.
 std::string mod_info_text()
@@ -761,7 +787,7 @@ std::string mod_info_text()
         "In the wallpaper window: sets the part in the outline as the phone's wallpaper.",
         "In the wallpaper window: closes it and keeps the wallpaper as it was (Esc does too)."};
     std::string text = std::string(
-                           "; What the pause menu's Mod Settings page (ModSettings.asi) shows of PhoneWallpaper.\r\n"
+                           "; What the pause menu's Manage Mods page (ManageMods.asi) shows of PhoneWallpaper.\r\n"
                            "; PhoneWallpaper writes this file at start: a change here is not kept. The keys\r\n"
                            "; themselves are in PhoneWallpaper.ini.\r\n"
                            "[mod]\r\n"
@@ -769,8 +795,8 @@ std::string mod_info_text()
                            "version=") +
                        kVersion +
                        "\r\n"
-                       "about=Your camera photos as the phone's wallpaper: the Wallpaper app on the phone's home "
-                       "screen, or the wallpaper window from the Gallery.\r\n"
+                       "about=Your camera photos as the phone's wallpaper, set from the wallpaper window in the "
+                       "phone's Gallery.\r\n"
                        "file=PhoneWallpaper.ini\r\n"
                        "live=1\r\n"
                        "\r\n"
@@ -825,11 +851,10 @@ std::string keys_text(const Keys& keys)
 
 // -------------------------------------------------------------- state ----
 
-// What a tap chose last. `current` empty: the phone's own wallpaper.
+// The photo set last. `current` empty: the phone's own wallpaper.
 struct State {
     std::wstring current;
     uint64_t current_stamp = 0;
-    uint64_t newest_stamp = 0;   // the newest picture's stamp at the last tap
     uint64_t own_key = 0;        // the phone's own wallpaper, as last read (0: never)
     // The part of `current` shown: zoom 1..kMaxZoom of the largest part with
     // the screen's shape; x and y -1..1 across the room left (0: the middle).
@@ -853,7 +878,6 @@ State load_state(const std::wstring& folder)
         const auto pairs = parse_pairs(*bytes);
         state.current = lookup(pairs, L"current");
         state.current_stamp = _wcstoui64(lookup(pairs, L"current_stamp", L"0").c_str(), nullptr, 10);
-        state.newest_stamp = _wcstoui64(lookup(pairs, L"newest_stamp", L"0").c_str(), nullptr, 10);
         state.own_key = _wcstoui64(lookup(pairs, L"own", L"0").c_str(), nullptr, 16);
         state.zoom = number(lookup(pairs, L"zoom", L"1"), 1.0, kMaxZoom, 1.0);
         state.x = number(lookup(pairs, L"x", L"0"), -1.0, 1.0, 0.0);
@@ -873,11 +897,10 @@ bool save_state(const std::wstring& folder, const State& state)
 {
     if (folder.empty() || !make_folders(folder))
         return false;
-    std::string text = "; PhoneWallpaper: the picture the Wallpaper tile chose last (empty: the\r\n"
-                       "; phone's own) and the phone's own wallpaper. Kept by the plugin.\r\n";
+    std::string text = "; PhoneWallpaper: the photo set last (empty: the phone's own), the part of it\r\n"
+                       "; shown, and the phone's own wallpaper. Kept by the plugin.\r\n";
     text += "current=" + utf8(state.current) + "\r\n";
     text += "current_stamp=" + std::to_string(state.current_stamp) + "\r\n";
-    text += "newest_stamp=" + std::to_string(state.newest_stamp) + "\r\n";
     if (state.own_key)
         text += "own=" + hex(state.own_key) + "\r\n";
     char part[96];
@@ -905,15 +928,6 @@ bool newer(const Picture& a, const Picture& b)
     return StrCmpLogicalW(a.name.c_str(), b.name.c_str()) > 0;
 }
 
-bool is_picture_name(const std::wstring& name)
-{
-    const auto dot = name.find_last_of(L'.');
-    if (dot == std::wstring::npos)
-        return false;
-    const auto ext = lower(name.substr(dot));
-    return ext == L".png" || ext == L".jpg" || ext == L".jpeg" || ext == L".bmp";
-}
-
 uint64_t write_stamp(const WIN32_FIND_DATAW& found)
 {
     return (static_cast<uint64_t>(found.ftLastWriteTime.dwHighDateTime) << 32) |
@@ -936,16 +950,6 @@ void each_file(const std::wstring& folder, const wchar_t* pattern, Fn fn)
             fn(found);
     } while (FindNextFileW(search, &found));
     FindClose(search);
-}
-
-// The pictures (PNG, JPEG, BMP) in `folder`.
-void list_folder(const std::wstring& folder, std::vector<Picture>& list)
-{
-    each_file(folder, L"*", [&](const WIN32_FIND_DATAW& found) {
-        std::wstring name = found.cFileName;
-        if (is_picture_name(name))
-            list.push_back({name, write_stamp(found), folder + L"\\" + name, false});
-    });
 }
 
 // ------------------------------------------------------------ gallery ----
@@ -1136,13 +1140,11 @@ void list_camera(const std::wstring& folder, double aspect, std::vector<Picture>
                         folder + L"\\" + c.file.name, true, c.file.width, c.file.height});
 }
 
-// Everything a tap can show, newest first.
-std::vector<Picture> list_pictures(const Settings& settings)
+// The Camera app's photos, newest first.
+std::vector<Picture> camera_photos(const Settings& settings)
 {
     std::vector<Picture> list;
-    if (settings.camera)
-        list_camera(settings.gallery, settings.aspect, list);
-    list_folder(settings.pictures, list);
+    list_camera(settings.gallery, settings.aspect, list);
     std::sort(list.begin(), list.end(), newer);
     return list;
 }
@@ -1161,24 +1163,6 @@ std::string tip_name(const Picture& picture)
         GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &local, nullptr, time, 80))
         return "camera photo, " + utf8(date) + " " + utf8(time);
     return "camera photo";
-}
-
-// What a tap shows next: a picture, or nothing for the phone's own
-// wallpaper. Newest first; a picture newer than any seen at the last tap
-// goes first; past the oldest comes the phone's own, then round again.
-std::optional<Picture> next_picture(const std::vector<Picture>& list, const State& state)
-{
-    if (list.empty())
-        return std::nullopt;
-    const auto& newest = list.front();
-    if (state.current.empty() || newest.stamp > state.newest_stamp)
-        return newest;
-    const Picture current{state.current, state.current_stamp};
-    for (const auto& picture : list) {
-        if (newer(current, picture))
-            return picture;
-    }
-    return std::nullopt;
 }
 
 // The position of `name` in `list` (1-based), 0 when not there.
@@ -1277,7 +1261,7 @@ struct Job {
     Picture picture;
     double aspect = 0.64;
     uint32_t max_height = 1280;
-    bool tapped = false;
+    bool chosen = false;          // by the player now (else set again from the last run)
     uint8_t why = kRestore;
     std::string tip;              // said once it is set (empty: the usual)
     double zoom = 1.0;            // the part shown (State)
@@ -1289,7 +1273,7 @@ struct Job {
 struct Decoded {
     uint64_t serial = 0;
     Picture picture;
-    bool tapped = false;
+    bool chosen = false;
     uint8_t why = kRestore;
     std::string tip;
     bool ok = false;
@@ -1434,7 +1418,7 @@ Decoded decode(IWICImagingFactory* factory, const Job& job)
     Decoded out;
     out.serial = job.serial;
     out.picture = job.picture;
-    out.tapped = job.tapped;
+    out.chosen = job.chosen;
     out.why = job.why;
     out.tip = job.tip;
     if (!factory) {
@@ -1473,81 +1457,6 @@ Decoded decode(IWICImagingFactory* factory, const Job& job)
     const UINT out_h = std::max<UINT>(1u, static_cast<UINT>(std::lround(whole.h * scale)));
     to_rgba(factory, clipper.Get(), static_cast<UINT>(part.w), static_cast<UINT>(part.h), out_w, out_h, out);
     return out;
-}
-
-// The tile icon: a round sunset-coloured badge with a white "photo" glyph
-// (frame, sun, two hills); 128x128 RGBA, 4x4 supersampled.
-std::vector<uint8_t> make_icon(uint32_t size)
-{
-    const double s = static_cast<double>(size) / 128.0;
-    auto inside_round_rect = [](double x, double y, double x0, double y0, double x1, double y1,
-                                double r) {
-        const double cx = std::min(std::max(x, x0 + r), x1 - r);
-        const double cy = std::min(std::max(y, y0 + r), y1 - r);
-        return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
-    };
-    // Colour and coverage at a point, in 128-unit space.
-    auto sample = [&](double x, double y, double rgba[4]) {
-        const double c = 64.0, radius = 62.0;
-        const double d = std::hypot(x - c, y - c);
-        if (d > radius) {
-            rgba[0] = rgba[1] = rgba[2] = rgba[3] = 0.0;
-            return;
-        }
-        static constexpr double top[3] = {255, 154, 72};
-        static constexpr double mid[3] = {236, 72, 120};
-        static constexpr double bot[3] = {110, 60, 190};
-        const double t = y / 128.0;
-        for (int i = 0; i < 3; ++i) {
-            rgba[i] = t < 0.5 ? top[i] + (mid[i] - top[i]) * (t / 0.5)
-                              : mid[i] + (bot[i] - mid[i]) * ((t - 0.5) / 0.5);
-            if (d > radius - 3.0)
-                rgba[i] += (255.0 - rgba[i]) * 0.35;
-        }
-        rgba[3] = 255.0;
-        auto white = [&] { rgba[0] = rgba[1] = rgba[2] = 255.0; };
-        const double x0 = 34, y0 = 40, x1 = 94, y1 = 88;
-        const bool outer = inside_round_rect(x, y, x0, y0, x1, y1, 9);
-        const bool inner = inside_round_rect(x, y, x0 + 6, y0 + 6, x1 - 6, y1 - 6, 4);
-        if (outer && !inner) {
-            white();
-            return;
-        }
-        if (inner) {
-            if (std::hypot(x - 77, y - 57) <= 6.5) {
-                white();
-                return;
-            }
-            const double floor = y1 - 6;
-            if (y <= floor) {
-                const double h1 = floor - 26 + std::abs(x - 52) * 1.05;
-                const double h2 = floor - 17 + std::abs(x - 74) * 1.0;
-                if (y >= h1 || y >= h2)
-                    white();
-            }
-        }
-    };
-    constexpr int ss = 4;
-    std::vector<uint8_t> pixels(static_cast<std::size_t>(size) * size * 4u);
-    for (uint32_t py = 0; py < size; ++py) {
-        for (uint32_t px = 0; px < size; ++px) {
-            double acc[4] = {0, 0, 0, 0};
-            for (int sy = 0; sy < ss; ++sy) {
-                for (int sx = 0; sx < ss; ++sx) {
-                    double rgba[4];
-                    sample((px + (sx + 0.5) / ss) / s, (py + (sy + 0.5) / ss) / s, rgba);
-                    for (int i = 0; i < 3; ++i)
-                        acc[i] += rgba[i] * rgba[3];
-                    acc[3] += rgba[3];
-                }
-            }
-            uint8_t* out = &pixels[(static_cast<std::size_t>(py) * size + px) * 4u];
-            for (int i = 0; i < 3; ++i)
-                out[i] = acc[3] > 0 ? static_cast<uint8_t>(acc[i] / acc[3] + 0.5) : 0;
-            out[3] = static_cast<uint8_t>(acc[3] / (ss * ss) + 0.5);
-        }
-    }
-    return pixels;
 }
 
 // ------------------------------------------------------------- worker ----
@@ -3030,11 +2939,6 @@ struct Plugin {
     vise_gameui_api_v1 api{};
     double next_api = 0.0;
 
-    uint64_t icon_key = 0;
-    uint32_t app_id = 0;
-    double next_app = 0.0;
-    uint32_t app_tries = 0;
-
     uint64_t serial = 0;        // the job whose picture is wanted
     std::optional<Decoded> ready;
     uint64_t ready_key = 0;     // `ready` handed to VISE, not set yet
@@ -3080,7 +2984,7 @@ struct Plugin {
     int slot_shown = -1;
     int ready_slot = -1;
     // The keys now: replaced whole when PhoneWallpaper.ini changes (the
-    // pause menu's Mod Settings page writes it); each thread takes them with
+    // pause menu's Manage Mods page writes it); each thread takes them with
     // keys_now(). The tick looks at the file's time every half second.
     std::shared_ptr<const Keys> keys;
     FILETIME settings_written{};
@@ -3158,7 +3062,7 @@ std::shared_ptr<const Keys> keys_now(const Plugin& p)
 }
 
 // Every half second: the keys read again when PhoneWallpaper.ini was written
-// since (the pause menu's Mod Settings page changes them while the game
+// since (the pause menu's Manage Mods page changes them while the game
 // runs). The other settings wait for the next start.
 void watch_settings(Plugin& p)
 {
@@ -3216,7 +3120,7 @@ bool get_api(Plugin& p)
         return false;
     const auto get = reinterpret_cast<GetGameUiApi>(GetProcAddress(core, "vise_core_get_gameui_api"));
     if (!get) {
-        log(VISE_LOG_ERROR, "this VISE has no game UI table for native plugins; the tile stays off");
+        log(VISE_LOG_ERROR, "this VISE has no game UI table for native plugins; no wallpaper can be set");
         p.api_refused = true;
         return false;
     }
@@ -3224,11 +3128,10 @@ bool get_api(Plugin& p)
     if (get(&table, static_cast<uint32_t>(sizeof table)) != 1)
         return false;
     if (table.version != VISE_GAMEUI_API_VERSION || !table.ctx || table.size < kNeededTable ||
-        !table.phone_app_add || !table.phone_app_poll || !table.phone_wallpaper_set ||
-        !table.picture_rgba || !table.picture_release) {
+        !table.phone_wallpaper_set || !table.picture_rgba || !table.picture_release) {
         log(VISE_LOG_ERROR, "VISE's game UI table is older than this plugin needs (version " +
                                 std::to_string(table.version) + ", " + std::to_string(table.size) +
-                                " bytes); the tile stays off");
+                                " bytes); no wallpaper can be set");
         p.api_refused = true;
         return false;
     }
@@ -3252,15 +3155,15 @@ void drop_ready(Plugin& p)
     p.ready.reset();
 }
 
-void queue(Plugin& p, const Picture& picture, bool tapped, uint8_t why = kTap, std::string tip_text = {})
+void queue(Plugin& p, const Picture& picture, uint8_t why, std::string tip_text = {})
 {
     Job job;
     job.serial = ++p.serial;
     job.picture = picture;
     job.aspect = p.settings.aspect;
     job.max_height = p.settings.max_height;
-    job.tapped = tapped;
-    job.why = tapped ? why : kRestore;
+    job.chosen = why != kRestore;
+    job.why = why;
     job.tip = std::move(tip_text);
     job.zoom = p.state.zoom;
     job.x = p.state.x;
@@ -3335,8 +3238,7 @@ void VISE_CALL on_log_line(void* user, uint64_t, vise_log_level_t, vise_str_view
 
 bool is_ours(const Plugin& p, uint64_t key)
 {
-    if (key == p.icon_key || key == p.shown_key || key == p.ready_key || key == p.slot_keys[0] ||
-        key == p.slot_keys[1])
+    if (key == p.shown_key || key == p.ready_key || key == p.slot_keys[0] || key == p.slot_keys[1])
         return true;
     for (const auto& r : p.releases) {
         if (r.key == key)
@@ -3550,7 +3452,7 @@ void apply_ready(Plugin& p)
     const std::string name = utf8(d.picture.name);
     if (!d.ok) {
         log(VISE_LOG_WARN, "could not read '" + name + "' (" + utf8(d.picture.path) + "): " + d.error);
-        if (d.tapped)
+        if (d.chosen)
             tip(p, "Wallpaper: could not read " + tip_name(d.picture));
         if (d.why == kGallery)
             hud_message(p, "This picture could not be used");
@@ -3574,7 +3476,7 @@ void apply_ready(Plugin& p)
                 log(VISE_LOG_INFO, "waiting to hand VISE '" + name + "' (" + status_name(status) + ")");
             if (status == VISE_ERR_OUT_OF_MEMORY && p.apply_tries > 150) {
                 log(VISE_LOG_WARN, "no room for '" + name + "' among VISE's pictures; not set");
-                if (d.tapped)
+                if (d.chosen)
                     tip(p, "Wallpaper: no room for another picture right now");
                 drop_ready(p);
                 return;
@@ -3584,7 +3486,7 @@ void apply_ready(Plugin& p)
         }
         if (status != VISE_OK) {
             log(VISE_LOG_WARN, "VISE did not take '" + name + "': " + status_name(status));
-            if (d.tapped)
+            if (d.chosen)
                 tip(p, "Wallpaper: could not use " + tip_name(d.picture));
             drop_ready(p);
             return;
@@ -3595,7 +3497,7 @@ void apply_ready(Plugin& p)
     }
     // A picture from the last run waits for the phone's own wallpaper to be
     // read (the first time the phone opens): once set, it covers it.
-    if (!d.tapped && !p.own_done)
+    if (!d.chosen && !p.own_done)
         return;
     const uint64_t key = p.ready_key;
     const auto status = p.api.phone_wallpaper_set(p.api.ctx, key);
@@ -3614,91 +3516,14 @@ void apply_ready(Plugin& p)
         char line[512];
         std::snprintf(line, sizeof line, "wallpaper: '%s' (%ux%u from %ux%u)%s", name.c_str(),
                       d.width, d.height, d.source_width, d.source_height,
-                      d.tapped ? "" : ", set again from the last run");
+                      d.chosen ? "" : ", set again from the last run");
         log(VISE_LOG_INFO, line);
     }
     if (d.why == kGallery) {
         tip(p, d.tip.empty() ? "Wallpaper: " + tip_name(d.picture) : d.tip);
         hud_message(p, "Wallpaper set");
-    } else if (d.why == kTap) {
-        const auto list = list_pictures(p.settings);
-        const auto at = position(list, d.picture.name);
-        std::string text = "Wallpaper: " + tip_name(d.picture);
-        if (at)
-            text += " (" + std::to_string(at) + " of " + std::to_string(list.size()) + ")";
-        tip(p, text);
     }
     p.ready.reset();
-}
-
-// Where the pictures come from, for the log.
-std::string sources(const Settings& settings)
-{
-    std::string text = settings.camera ? "camera photos from '" + utf8(settings.gallery) + "'"
-                                       : std::string("camera photos off");
-    if (!settings.pictures.empty())
-        text += ", pictures from '" + utf8(settings.pictures) + "'";
-    return text;
-}
-
-void on_tap(Plugin& p)
-{
-    const auto list = list_pictures(p.settings);
-    if (list.empty()) {
-        log(VISE_LOG_INFO, "tapped; nothing to show yet (" + sources(p.settings) + ")");
-        tip(p, p.settings.camera ? "Wallpaper: no photos yet. Take one with the phone's camera."
-                                 : "Wallpaper: no pictures yet.");
-        return;
-    }
-    const auto next = next_picture(list, p.state);
-    p.state.newest_stamp = list.front().stamp;
-    if (next) {
-        p.state.current = next->name;
-        p.state.current_stamp = next->stamp;
-        p.state.zoom = 1.0;
-        p.state.x = 0.0;
-        p.state.y = 0.0;
-        queue(p, *next, true);
-    } else {
-        p.state.current.clear();
-        p.state.current_stamp = 0;
-        const bool was_overridden = p.overridden;
-        show_stock(p);
-        log(VISE_LOG_INFO, std::string("wallpaper: the phone's own") +
-                               (!was_overridden ? " (nothing of ours set in this run)"
-                                : p.state.own_key ? " (" + hex(p.state.own_key) + ")"
-                                                  : std::string(" (not read; phone_home_background_01)")));
-        tip(p, "Wallpaper: the phone's own");
-    }
-    if (!save_state(p.folder, p.state))
-        log(VISE_LOG_WARN, "the choice was not saved in '" + utf8(p.folder) + "'");
-}
-
-void add_tile(Plugin& p)
-{
-    if (!p.icon_key) {
-        static const std::vector<uint8_t> icon = make_icon(128);
-        uint64_t key = 0;
-        const auto status = p.api.picture_rgba(p.api.ctx, kIconName, 128, 128, icon.data(),
-                                               icon.size(), &key);
-        if (status != VISE_OK) {
-            if (++p.app_tries == 60)
-                log(VISE_LOG_INFO, std::string("waiting to make the tile's icon (") + status_name(status) + ")");
-            p.next_app = p.clock + 1.0;
-            return;
-        }
-        p.icon_key = key;
-    }
-    uint32_t id = 0;
-    const auto status = p.api.phone_app_add(p.api.ctx, kAppName, kAppLabel, p.icon_key, &id);
-    if (id != 0 && (status == VISE_OK || status == VISE_ERR_UNAVAILABLE)) {
-        p.app_id = id;
-        log(VISE_LOG_INFO, "tile added (id " + std::to_string(id) + ")");
-        return;
-    }
-    if (++p.app_tries == 60)
-        log(VISE_LOG_INFO, std::string("waiting to add the tile (") + status_name(status) + ")");
-    p.next_app = p.clock + (status == VISE_ERR_NOT_SUPPORTED ? 2.0 : 1.0);
 }
 
 // ----------------------------------------------------- from the Gallery ----
@@ -3711,7 +3536,7 @@ void choose(Plugin& p, const Picture& picture, std::string text, const PartState
     p.state.zoom = part.zoom;
     p.state.x = part.x;
     p.state.y = part.y;
-    queue(p, picture, true, kGallery, std::move(text));
+    queue(p, picture, kGallery, std::move(text));
     if (!save_state(p.folder, p.state))
         log(VISE_LOG_WARN, "the choice was not saved in '" + utf8(p.folder) + "'");
 }
@@ -4542,23 +4367,14 @@ void VISE_CALL tick(void* user, double dt)
     if (p.ready && p.clock >= p.next_apply)
         apply_ready(p);
 
-    if (!p.app_id && p.clock >= p.next_app)
-        add_tile(p);
-
-    if (p.app_id) {
-        uint32_t opened = 0;
-        if (p.api.phone_app_poll(p.api.ctx, p.app_id, &opened) == VISE_OK && opened != 0)
-            on_tap(p);
-    }
-
     // The choice from the last run, once.
     if (!p.restore_started) {
         p.restore_started = true;
         if (!p.state.current.empty()) {
-            const auto list = list_pictures(p.settings);
+            const auto list = camera_photos(p.settings);
             const auto at = position(list, p.state.current);
             if (at)
-                queue(p, list[at - 1], false);
+                queue(p, list[at - 1], kRestore);
             else
                 log(VISE_LOG_INFO, "'" + utf8(p.state.current) +
                                        "' is gone; the phone keeps its own wallpaper");
@@ -4597,7 +4413,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     p->settings = load_settings(p->folder);
     p->keys = std::make_shared<Keys>(p->settings.keys);
     settings_written(p->folder, p->settings_written);
-    // What the pause menu's Mod Settings page shows of this mod.
+    // What the pause menu's Manage Mods page shows of this mod.
     write_mod_info(p->folder);
     p->state = load_state(p->folder);
     // VISE's log says where the phone's home is (ABI 1.7, "log_read").
@@ -4732,7 +4548,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     }
 
     log(VISE_LOG_INFO, std::string("v") + kVersion + " ready; settings in '" + utf8(p->folder) +
-                           "', " + sources(p->settings) +
+                           "', camera photos from '" + utf8(p->settings.gallery) + "'" +
                            (p->state.current.empty() ? "" : ", last choice '" + utf8(p->state.current) + "'") +
                            "; " + settings_app);
     return VISE_OK;
@@ -4765,8 +4581,8 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
         p->bridge.destroy_canvas(p->bridge.ctx, p->canvas);
         p->canvas = 0;
     }
-    // Pictures and the tile go with the game (their removal answers
-    // UNAVAILABLE off the game's script thread).
+    // Pictures go with the game (their removal answers UNAVAILABLE off the
+    // game's script thread).
     g_plugin = nullptr;
     // A key or the card's callback may still be running on its thread: the
     // plugin's memory then stays (the module is pinned as well).
@@ -4781,6 +4597,25 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
 namespace {
 
 int failures = 0;
+
+// What 1.2.0 to 1.6.0 wrote first in a new settings file (camera and
+// pictures were the Wallpaper tile's).
+const char kDefaultSettings160[] =
+    "; PhoneWallpaper (VISE plugin PhoneWallpaper.asi): settings, read at game start.\r\n"
+    ";\r\n"
+    "; camera: 1 offers the photos taken with the phone's Camera app (the game keeps\r\n"
+    ";   them in %LOCALAPPDATA%\\larp\\data\\7952987A\\storage), 0 does not.\r\n"
+    "camera=1\r\n"
+    "; pictures: a folder of your own pictures (PNG, JPEG or BMP) to offer as well.\r\n"
+    ";   Empty: none.\r\n"
+    "pictures=\r\n"
+    "; aspect: width / height of the part of each picture shown (its middle).\r\n"
+    ";   The phone's screen is about 0.64.\r\n"
+    "aspect=0.64\r\n"
+    "; max_height: the tallest a wallpaper is kept, in pixels (up to 2048).\r\n"
+    "max_height=1280\r\n"
+    "; tips: 1 shows a tip naming the picture after each tap, 0 does not.\r\n"
+    "tips=1\r\n";
 
 void check(bool ok, const char* what)
 {
@@ -4810,34 +4645,6 @@ void touch(const std::wstring& path, uint64_t stamp, const std::string& bytes = 
 uint64_t ticks(uint64_t unix_time)
 {
     return (unix_time + 11644473600ull) * 10000000ull;
-}
-
-// Taps `count` times, as names ("-" for the phone's own).
-std::string taps(const Settings& settings, State& state, int count)
-{
-    std::string out;
-    for (int i = 0; i < count; ++i) {
-        const auto list = list_pictures(settings);
-        const auto next = next_picture(list, state);
-        if (!list.empty())
-            state.newest_stamp = list.front().stamp;
-        if (list.empty()) {
-            out += "none ";
-            continue;
-        }
-        if (next) {
-            state.current = next->name;
-            state.current_stamp = next->stamp;
-            out += utf8(next->name) + " ";
-        } else {
-            state.current.clear();
-            state.current_stamp = 0;
-            out += "- ";
-        }
-    }
-    if (!out.empty())
-        out.pop_back();
-    return out;
 }
 
 // A gallery file laid out the way the game writes one (see "gallery").
@@ -5255,40 +5062,10 @@ int wmain(int argc, wchar_t** argv)
     wchar_t temp[MAX_PATH];
     GetTempPathW(MAX_PATH, temp);
     const std::wstring folder = std::wstring(temp) + L"phone-wallpaper-test-" + std::to_wstring(GetCurrentProcessId());
-    const std::wstring pictures = folder + L"\\pictures";
     const std::wstring gallery = folder + L"\\storage";
-    make_folders(pictures);
     make_folders(gallery);
 
-    // 1. The tap cycle, over a folder of pictures.
-    Settings only_pictures;
-    only_pictures.camera = false;
-    only_pictures.pictures = pictures;
     const uint64_t base = 133800000000000000ull;
-    touch(pictures + L"\\photo-1.png", base + 10);
-    touch(pictures + L"\\photo-2.png", base + 20);
-    touch(pictures + L"\\photo-3.png", base + 30);
-    touch(pictures + L"\\notes.txt", base + 40);
-    touch(pictures + L"\\photo-4.png.part", base + 50);
-    State state;
-    check(taps(only_pictures, state, 5) == "photo-3.png photo-2.png photo-1.png - photo-3.png",
-          "taps go newest, older, the phone's own, round again");
-    // A new picture goes first, from anywhere in the cycle.
-    taps(only_pictures, state, 1); // photo-2
-    touch(pictures + L"\\photo-4.png", base + 60);
-    check(taps(only_pictures, state, 2) == "photo-4.png photo-3.png", "a new picture goes first");
-    // Deleted pictures are skipped.
-    DeleteFileW((pictures + L"\\photo-2.png").c_str());
-    check(taps(only_pictures, state, 3) == "photo-1.png - photo-4.png", "a deleted picture is skipped");
-    // The current one deleted: the next older still follows.
-    taps(only_pictures, state, 1); // photo-3
-    DeleteFileW((pictures + L"\\photo-3.png").c_str());
-    check(taps(only_pictures, state, 2) == "photo-1.png -", "the current one deleted: older follows");
-    // Same stamps: by name, naturally (photo-10 after photo-9).
-    touch(pictures + L"\\photo-9.png", base + 100);
-    touch(pictures + L"\\photo-10.png", base + 100);
-    State fresh;
-    check(taps(only_pictures, fresh, 3) == "photo-10.png photo-9.png photo-4.png", "equal stamps sort by name");
 
     // 2. The camera's photos, as the game keeps them.
     check(gallery_uid(L"GA412_267818585") == 267818585ull && gallery_uid(L"ga812_1") == 1 &&
@@ -5318,7 +5095,7 @@ int wmain(int argc, wchar_t** argv)
     touch(gallery + L"\\GA412_800", base, cut);
     Settings only_camera;
     only_camera.gallery = gallery;
-    const auto camera = list_pictures(only_camera);
+    const auto camera = camera_photos(only_camera);
     std::string names;
     for (const auto& c : camera)
         names += utf8(c.name) + " ";
@@ -5333,31 +5110,21 @@ int wmain(int argc, wchar_t** argv)
           "a tall size is used when there is one");
     check(camera.size() == 4 && tip_name(camera[0]).rfind("camera photo, ", 0) == 0,
           "a tip names a camera photo by when it was taken");
-    State camera_state;
-    check(taps(only_camera, camera_state, 5) == "camera:200 camera:300 camera:100 camera:600 -",
-          "taps go through the camera photos, then the phone's own");
-    Settings both = only_camera;
-    both.pictures = pictures;
-    const auto mixed = list_pictures(both);
-    check(mixed.size() == camera.size() + list_pictures(only_pictures).size() &&
-              mixed.front().name == L"camera:200" && mixed.back().name == L"photo-1.png" &&
-              tip_name(mixed.back()) == "photo-1.png",
-          "camera photos and pictures together, by time");
-    Settings off = only_camera;
-    off.camera = false;
-    check(list_pictures(off).empty(), "camera=0 leaves the camera's photos out");
 
     // 3. State and settings.
     State saved;
     saved.current = L"photo-\u00e9.png";
     saved.current_stamp = base + 7;
-    saved.newest_stamp = base + 9;
     saved.own_key = 0xC58E8A5D46542B25ull;
     check(save_state(folder, saved), "state saves");
     const State loaded = load_state(folder);
     check(loaded.current == saved.current && loaded.current_stamp == saved.current_stamp &&
-              loaded.newest_stamp == saved.newest_stamp && loaded.own_key == saved.own_key,
+              loaded.own_key == saved.own_key,
           "state reads back (non-ASCII name too)");
+    const auto state_text = read_file(folder + L"\\state.ini", 64 * 1024);
+    check(state_text && state_text->find("newest_stamp") == std::string::npos &&
+              state_text->find("tile") == std::string::npos,
+          "state.ini has no newest_stamp (the tile's) since 1.7.0");
     State part = saved;
     part.zoom = 2.5;
     part.x = -0.3;
@@ -5373,16 +5140,17 @@ int wmain(int argc, wchar_t** argv)
     check(save_state(folder, saved), "state saves again");
     const Settings settings = load_settings(folder);
     const auto ini = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
-    check(ini && ini->find("camera=1") != std::string::npos && ini->find("pictures=") != std::string::npos,
-          "default settings file written");
-    check(settings.camera && settings.pictures.empty() && settings.gallery == gallery_folder() &&
-              std::abs(settings.aspect - 0.64) < 1e-9 && settings.max_height == 1280 && settings.tips,
+    check(ini && *ini == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings &&
+              ini->find("camera") == std::string::npos && ini->find("pictures") == std::string::npos &&
+              ini->find(kTipsLine) != std::string::npos,
+          "default settings file written (no camera or pictures since 1.7.0)");
+    check(settings.gallery == gallery_folder() && std::abs(settings.aspect - 0.64) < 1e-9 &&
+              settings.max_height == 1280 && settings.tips,
           "default settings");
     write_file(folder + L"\\PhoneWallpaper.ini",
                "camera=0\r\npictures=D:\\pics\\\r\naspect=0.5625\nmax_height=9999\ntips=0\n");
     const Settings custom = load_settings(folder);
-    check(!custom.camera && custom.pictures == L"D:\\pics" && std::abs(custom.aspect - 0.5625) < 1e-9 &&
-              custom.max_height == 2048 && !custom.tips,
+    check(std::abs(custom.aspect - 0.5625) < 1e-9 && custom.max_height == 2048 && !custom.tips,
           "custom settings");
     const auto default_keys = [](const Settings& s) {
         const uint32_t want[kEditorKeys] = {VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, 0, 0, 'F', VK_SPACE, 'R'};
@@ -5396,18 +5164,19 @@ int wmain(int argc, wchar_t** argv)
     check(custom.keys.gallery == 'P' && custom.keys.gallery_name == "P" && default_keys(custom),
           "gallery_key P and the window's keys Left Right Up Down U O F Space R unless set");
     const auto upgraded = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
-    check(upgraded && upgraded->rfind("camera=0\r\n", 0) == 0 && upgraded->find("tips=0") != std::string::npos &&
+    check(upgraded && upgraded->rfind("aspect=0.5625\n", 0) == 0 && upgraded->find("tips=0") != std::string::npos &&
+              upgraded->find("camera") == std::string::npos && upgraded->find("pictures") == std::string::npos &&
               upgraded->find("\r\ngallery_key=P\r\n") != std::string::npos &&
               upgraded->find("\r\nmove_left_key=Left\r\n") != std::string::npos &&
               upgraded->find("\r\nset_key=Space\r\ncancel_key=R\r\n") != std::string::npos &&
               upgraded->find("adjust") == std::string::npos,
-          "a settings file of 1.2.0 gets the new settings added, its own kept");
+          "a settings file of 1.2.0 gets the new settings added, its own kept, camera and pictures gone");
     // gallery_key's block as 1.4.0 to 1.5.2 wrote it (P set the photo in the window too).
     std::string gallery140 = kGallerySettings;
     gallery140.replace(gallery140.find(kGalleryLine), std::strlen(kGalleryLine), kGalleryLine140);
     // What 1.3.0 wrote: its gallery_key comment and adjust go, the window's keys come in their place.
     for (const char* adjust : {"adjust=1\r\n", "adjust=0\r\n"}) {
-        const std::string v130 = std::string(kDefaultSettings) + "\r\n" + kGallerySettings130 + "gallery_key=P\r\n" +
+        const std::string v130 = std::string(kDefaultSettings160) + "\r\n" + kGallerySettings130 + "gallery_key=P\r\n" +
                                  kAdjustSettings130 + adjust;
         write_file(folder + L"\\PhoneWallpaper.ini", v130);
         const Settings from130 = load_settings(folder);
@@ -5421,7 +5190,7 @@ int wmain(int argc, wchar_t** argv)
     }
     // What 1.4.0 wrote: its keys (4 6 8 2 7 9 5) become the ones of now.
     {
-        const std::string v140 = std::string(kDefaultSettings) + gallery140 + kEditorSettings140;
+        const std::string v140 = std::string(kDefaultSettings160) + gallery140 + kEditorSettings140;
         write_file(folder + L"\\PhoneWallpaper.ini", v140);
         const Settings from140 = load_settings(folder);
         const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
@@ -5436,6 +5205,7 @@ int wmain(int argc, wchar_t** argv)
         const Settings kept = load_settings(folder);
         const auto kept_text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
         std::string want = mine;
+        want.replace(0, std::strlen(kDefaultSettings160), kDefaultSettings);
         want.replace(want.find(kGalleryLine140), std::strlen(kGalleryLine140), kGalleryLine);
         want.insert(want.find("\r\ncancel_key=") + 2, "set_key=Space\r\n");
         check(kept_text && *kept_text == want && kept.keys.editor[kLeft] == 'Q' && kept.keys.editor[kRight] == '6' &&
@@ -5444,7 +5214,7 @@ int wmain(int argc, wchar_t** argv)
     }
     // What 1.4.1 to 1.5.2 wrote (J L I K, Ö, N): the keys and comments of now.
     {
-        const std::string v141 = std::string(kDefaultSettings) + gallery140 + kEditorSettings141;
+        const std::string v141 = std::string(kDefaultSettings160) + gallery140 + kEditorSettings141;
         write_file(folder + L"\\PhoneWallpaper.ini", v141);
         const Settings from141 = load_settings(folder);
         const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
@@ -5503,7 +5273,26 @@ int wmain(int argc, wchar_t** argv)
                                                      {"move_up_key", "I"},
                                                      {"move_down_key", "K"}});
         check(!upgrade_settings(chosen) && lookup(parse_pairs(chosen), L"move_left_key") == L"J",
-              "J L I K chosen in a 1.6.0 file stay");
+              "J L I K chosen in a file of now stay");
+    }
+    // What 1.6.0 wrote (as a player's file is): camera and pictures go, with
+    // their comments, and tips gets its comment of now; the rest stays.
+    {
+        const std::string v160 = std::string(kDefaultSettings160) + kGallerySettings + kEditorSettings;
+        write_file(folder + L"\\PhoneWallpaper.ini", v160);
+        const Settings from160 = load_settings(folder);
+        const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings &&
+                  default_keys(from160) && from160.tips,
+              "a settings file of 1.6.0 loses camera and pictures and gets the tips comment of now");
+        std::string again = *text;
+        check(!upgrade_settings(again), "and needs no upgrade after that");
+        std::string mine = modsettings::set_lines(
+            v160, {{"camera", "0"}, {"pictures", "D:\\pics"}, {"tips", "0"}, {"fit_key", "M"}});
+        check(upgrade_settings(mine) && mine.find("camera") == std::string::npos &&
+                  mine.find("pictures") == std::string::npos && mine.find(kTipsLine) != std::string::npos &&
+                  lookup(parse_pairs(mine), L"tips") == L"0" && lookup(parse_pairs(mine), L"fit_key") == L"M",
+              "camera and pictures go whatever they said; tips and the keys keep their own");
     }
     // 1.3.0's file with its comment changed: the window's keys are added at the end.
     write_file(folder + L"\\PhoneWallpaper.ini", "gallery_key=O\r\n; mine\r\nadjust=1\r\n");
@@ -5583,7 +5372,7 @@ int wmain(int argc, wchar_t** argv)
     check(key_code(L"F5") == 0 && key_code(L"f10") == 0 && key_code(L"Insert") == 0,
           "VODKA's keys and VISE's menu key are refused");
 
-    // --- Mod Settings (1.5.0) ---
+    // --- Manage Mods (since 1.5.0) ---
     {
         // modsettings.ini, as the page reads it: the mod, its 10 keys in the
         // settings' order, with defaults that are keys and one each, but the
@@ -5629,12 +5418,12 @@ int wmain(int argc, wchar_t** argv)
         check(first && *first == mod_info_text() && second && *second == mod_info_text(),
               "modsettings.ini is written when missing or not this version's");
         // A key the page added at the end of an old file stays the one that counts.
-        std::string old = std::string(kDefaultSettings) + "move_left_key=H\r\n";
+        std::string old = std::string(kDefaultSettings160) + "move_left_key=H\r\n";
         check(upgrade_settings(old) && lookup(parse_pairs(old), L"move_left_key") == L"H" &&
                   lookup(parse_pairs(old), L"move_right_key") == L"Right" &&
                   lookup(parse_pairs(old), L"gallery_key") == L"P",
               "an upgrade keeps a key added at the end (no gallery_key yet)");
-        std::string no_window = std::string(kDefaultSettings) + kGallerySettings + "zoom_in_key=Y\r\n";
+        std::string no_window = std::string(kDefaultSettings160) + kGallerySettings + "zoom_in_key=Y\r\n";
         check(upgrade_settings(no_window) && lookup(parse_pairs(no_window), L"zoom_in_key") == L"Y" &&
                   lookup(parse_pairs(no_window), L"cancel_key") == L"R",
               "an upgrade keeps a key added at the end (no window keys yet)");
@@ -5681,11 +5470,6 @@ int wmain(int argc, wchar_t** argv)
     SetEnvironmentVariableW(L"LARP_DATA_DIR", L"D:\\larp data\\");
     check(gallery_folder() == L"D:\\larp data\\7952987A\\storage", "LARP_DATA_DIR moves the gallery");
     SetEnvironmentVariableW(L"LARP_DATA_DIR", data_dir.empty() ? nullptr : data_dir.c_str());
-
-    // 4. The icon.
-    const auto icon = make_icon(128);
-    check(icon.size() == 128 * 128 * 4 && icon[3] == 0 && icon[(64 * 128 + 64) * 4 + 3] == 255,
-          "icon: transparent corner, opaque middle");
 
     // 4b. The part shown: where the wallpaper window's keys move it.
     {
@@ -5797,7 +5581,8 @@ int wmain(int argc, wchar_t** argv)
         job.serial = 1;
         job.picture.path = folder + L"\\missing.png";
         check(!decode(factory.Get(), job).ok, "a missing file fails cleanly");
-        job.picture.path = pictures + L"\\photo-1.png";   // empty file
+        touch(folder + L"\\empty.png", base);
+        job.picture.path = folder + L"\\empty.png";   // an empty file
         check(!decode(factory.Get(), job).ok, "an empty file fails cleanly");
         // A camera photo: the JPEG inside the game's container.
         const std::string jpeg = make_jpeg(factory.Get(), 960, 536);
@@ -6040,16 +5825,10 @@ int wmain(int argc, wchar_t** argv)
                       std::abs(static_cast<double>(d.width) / d.height - 0.64) < 0.01,
                   "decoded picture has the phone's shape");
             check(save_png(factory.Get(), argv[2], d), "decoded picture written");
-            // The camera photo and the icon too, to look at.
+            // The camera photo too, to look at.
             std::wstring camera_path = argv[2];
             camera_path += L".camera.png";
             check(save_png(factory.Get(), camera_path, c), "camera photo written");
-            Decoded i;
-            i.width = i.height = 128;
-            i.rgba = icon;
-            std::wstring icon_path = argv[2];
-            icon_path += L".icon.png";
-            check(save_png(factory.Get(), icon_path, i), "icon written");
         }
     }
     CoUninitialize();

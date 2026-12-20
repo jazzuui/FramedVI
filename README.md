@@ -8,17 +8,16 @@ A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1
 ![The phone's home screen with a camera photo as its wallpaper](docs/phone-home.jpg)
 
 - **From the Gallery:** open one of your photos and press **P** (on a controller, click the right stick). A window opens where you choose the part of the photo the phone shows, with the keyboard, the mouse or a controller. Press **Space** (or **A**) to set it.
-- **With the Wallpaper tile:** a tile on the phone's home screen steps through your photos.
 - The photo is cut to the phone screen's shape, never stretched. Your choice is set again the next time you play.
 - A wallpaper you pick in the phone's Settings app takes the photo's place.
 
-**[Download Phone Wallpaper 1.6.0](https://github.com/jazzuui/PhoneWallpaper/releases/latest)**
+**[Download Phone Wallpaper 1.7.0](https://github.com/jazzuui/PhoneWallpaper/releases/latest)**
 
 ## What you need
 
 - A legal copy of the game's files: GTA VI for Xbox, build 1.0.2.1.
-- VODKA, which plays the game on PC. 1.6.0 was tested with VODKA 0.8.1.
-- VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`.
+- VODKA, which plays the game on PC. 1.7.0 was tested with VODKA 0.8.1.
+- VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. 1.7.0 was tested in the game with VISE 0.9.1. 1.6.0 was tested in the game with VISE 0.9.0 (a build with the pause-menu fixes of [letilav0/VISE#356](https://github.com/letilav0/VISE/pull/356), which this plugin doesn't use). 1.5.2 was tested with VISE 0.9.0 and 0.7.0 as they come from [VISE's releases](https://github.com/letilav0/VISE/releases).
 
 **No game files are shared in any of my mods**, and I don't support the use of illegally obtained game files.
 
@@ -29,12 +28,12 @@ Phone Wallpaper adds one file to VISE's `plugins` folder.
 >
 > - It reads your camera photos from `%LOCALAPPDATA%\larp\data\7952987A\storage`, VODKA's usual data folder (or from under `LARP_DATA_DIR`, when that is set). A portable VODKA that keeps its `data` folder beside `vodka.exe` keeps the photos there, and the plugin won't find them.
 > - It keeps its settings in `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`. It makes that folder itself, with `larp` and `mods` if they don't exist yet.
-> - In `vise.log`, the line that starts `[PhoneWallpaper] v1.6.0 ready` names both folders.
+> - In `vise.log`, the line that starts `[PhoneWallpaper] v1.7.0 ready` names both folders.
 
 ## Installing
 
 1. Close the game.
-2. Download `PhoneWallpaper-1.6.0.zip` from the [latest release](https://github.com/jazzuui/PhoneWallpaper/releases/latest) and open it.
+2. Download `PhoneWallpaper-1.7.0.zip` from the [latest release](https://github.com/jazzuui/PhoneWallpaper/releases/latest) and open it.
 3. Copy `PhoneWallpaper.asi` from the zip's `plugins` folder into the `plugins` folder beside `vodka.exe`. With the launcher, that folder is
 
    ```
@@ -44,7 +43,7 @@ Phone Wallpaper adds one file to VISE's `plugins` folder.
    (paste it into File Explorer's address bar).
 4. Start the game.
 
-At the first start the plugin makes its own folder, `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`, with its settings file. Coming from 1.4.1 to 1.5.2, the settings file gets 1.6.0's keys at the first start; a key you changed stays yours.
+At the first start the plugin makes its own folder, `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`, with its settings file. Coming from an earlier version, the settings file loses the old Wallpaper tile's settings (`camera` and `pictures`) at the first start, and from 1.4.1 to 1.5.2 it also gets 1.6.0's keys; a key you changed stays yours.
 
 ## Setting a photo from the Gallery
 
@@ -79,7 +78,7 @@ A tap moves the part a little, and holding a key moves it steadily. A key that h
 VISE's own menu opens with LB + D-pad Right (and RB + D-pad Left): to zoom and move at the same time, move with the right stick.
 
 Only your own photos (My Photos) can be set. The pictures the game comes with (the Personal album and the others) can't: under VODKA they exist only on the graphics card, where a plugin can't read them.
-The other albums were tried to get working but it failed, so currently those are abandoned, might visit that idea at later point.
+I tried to make the other albums work too, but couldn't, so they're set aside for now. I might come back to it later.
 
 ### Controllers
 
@@ -101,8 +100,6 @@ The file is in `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`. The keys are read agai
 
 | Setting | What it does |
 | --- | --- |
-| `camera=1` | `0` leaves the Camera app's photos out of the tile |
-| `pictures=` | a folder of your own pictures (PNG, JPEG or BMP) to offer on the tile as well; empty: none |
 | `aspect=0.64` | width/height of the part shown (the phone screen is about 0.64) |
 | `max_height=1280` | the tallest a wallpaper is kept, in pixels (up to 2048) |
 | `tips=1` | `0` turns the tips off |
@@ -132,8 +129,8 @@ Delete `PhoneWallpaper.asi` from VODKA's `plugins` folder and, if you like, the 
 
 ## How it works
 
-- The game keeps the Camera app's gallery (up to 32 photos) in `%LOCALAPPDATA%\larp\data\7952987A\storage`, two files per photo: `GA812_<id>` (536x536) and `GA412_<id>` (960x536, with blurred sides). Each is a JPEG in the game's photo container. The plugin uses the square one, so the part you choose is always the photo itself.
-- The Gallery key reads the Gallery app's state from the game's memory, so it works only with GTA VI Xbox 1.0.2.1. The plugin checks the game's build and the code it calls at start, and turns the key off for any other build (the tile keeps working).
+- The game keeps the Camera app's gallery (up to 32 photos) in `%LOCALAPPDATA%\larp\data\7952987A\storage`, two files per photo: `GA812_<id>` or `GA811_<id>` (536x536) and `GA412_<id>` or `GA411_<id>` (960x536, with blurred sides). Each is a JPEG in the game's photo container. The plugin uses the square one, so the part you choose is always the photo itself.
+- The Gallery key reads the Gallery app's state from the game's memory, so it works only with GTA VI Xbox 1.0.2.1. The plugin checks the game's build and the code it calls at start, and turns the key off for any other build.
 - A wallpaper chosen in the phone's Settings app is seen through VISE's hooks for plugins and its phone state. The window is drawn with VISE's overlay and UI drawing tables.
 - While the window is open, the plugin answers two of `vodka.exe`'s calls itself, by pointing its imports at its own functions (in memory only): `GetForegroundWindow` answers that no window is in front, and `XInputGetState` that nothing is pressed. The rest of the time both go on as before.
 - The plugin writes to VISE's log, `<VODKA>\vise.log`, in lines starting `[PhoneWallpaper]`.
@@ -149,6 +146,10 @@ You need Visual Studio 2022 (or its Build Tools) with C++.
 
 ## Changes
 
+**1.7.0**
+- The Wallpaper tile is gone from the phone's home screen: photos are set from the Gallery. Its two settings went with it: `camera` and `pictures` (a folder of your own pictures, which only the tile offered). A settings file of an earlier version loses them at the first start and keeps the rest.
+- The photo set last is still set again the next time you play.
+
 **1.6.0**
 - While the wallpaper window is open the game gets no keys, mouse or controller, as when you switch to another window, and the cursor shows.
 - New keys in the window: the arrows move the part (it was J L I K), Space sets it (it was P, which now only opens the window), F fits it (it was Ö), and Esc or R close the window (it was N). U and O no longer zoom: the mouse wheel does (and Num - and Num +), and no key zooms unless you name one. A settings file of 1.4.1 to 1.5.2 gets these at the first start, but keeps a key that was changed.
@@ -160,7 +161,7 @@ You need Visual Studio 2022 (or its Build Tools) with C++.
 - A wallpaper chosen in the phone's Settings app now shows: it takes the photo's place, even the one the app already shows as chosen. Before, the photo stayed until the tile went back to the phone's own wallpaper.
 
 **1.5.0**
-- The keys can be changed in the game, on the pause menu's Mod Settings page (Mod Settings plugin).
+- The keys can be changed in the game, on the pause menu's Manage Mods page (Manage Mods plugin).
 - A key changed in `PhoneWallpaper.ini` works at once.
 - `gallery_key` can be given a key while the game runs, even when it was empty at start.
 - An update that adds settings to `PhoneWallpaper.ini` keeps a key that was changed at the end of the file.
