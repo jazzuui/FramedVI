@@ -17,16 +17,15 @@ A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1
 ## What you need
 
 - A legal copy of the game's files: GTA VI for Xbox, build 1.0.2.1.
-- VODKA, which plays the game on PC. 1.6.0 was tested with VODKA 0.8.1 from the Americas Launcher (1.5.2 with VODKA 0.7.6).
-- VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. 1.6.0 was tested in the game with VISE 0.9.0 (a build with the pause-menu fixes of [letilav0/VISE#356](https://github.com/letilav0/VISE/pull/356), which this plugin doesn't use). 1.5.2 was tested with VISE 0.9.0 and 0.7.0 as they come from [VISE's releases](https://github.com/letilav0/VISE/releases).
-- For a controller in the wallpaper window: one that VODKA reads through XInput, such as an Xbox controller (see [Controllers](#controllers)).
+- VODKA, which plays the game on PC. 1.6.0 was tested with VODKA 0.8.1.
+- VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`.
 
 **No game files are shared in any of my mods**, and I don't support the use of illegally obtained game files.
 
-Phone Wallpaper adds one file to VISE's `plugins` folder and replaces none of VISE's files. VODKA's files are not changed either.
+Phone Wallpaper adds one file to VISE's `plugins` folder.
 
 > [!IMPORTANT]
-> **Tested only with the Americas Launcher.** Phone Wallpaper has only been tried with VODKA as the Americas Launcher installs and starts it. It hasn't been tested without the launcher.
+> Phone Wallpaper has only been tested with VODKA as the Americas Launcher installs and starts it. It hasn't been tested without the launcher.
 >
 > - It reads your camera photos from `%LOCALAPPDATA%\larp\data\7952987A\storage`, VODKA's usual data folder (or from under `LARP_DATA_DIR`, when that is set). A portable VODKA that keeps its `data` folder beside `vodka.exe` keeps the photos there, and the plugin won't find them.
 > - It keeps its settings in `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`. It makes that folder itself, with `larp` and `mods` if they don't exist yet.
@@ -80,20 +79,11 @@ A tap moves the part a little, and holding a key moves it steadily. A key that h
 VISE's own menu opens with LB + D-pad Right (and RB + D-pad Left): to zoom and move at the same time, move with the right stick.
 
 Only your own photos (My Photos) can be set. The pictures the game comes with (the Personal album and the others) can't: under VODKA they exist only on the graphics card, where a plugin can't read them.
+The other albums were tried to get working but it failed, so currently those are abandoned, might visit that idea at later point.
 
 ### Controllers
 
 A controller works the window when VODKA reads it through Windows' XInput, as with an Xbox controller. A PlayStation controller (DualShock 4 or DualSense) that VODKA reads itself is not held: it goes on working in the game while the window is open, and it doesn't work the window. With `SDL3.dll` beside `vodka.exe` (the Americas Launcher offers it as a runtime), VODKA reads every controller through SDL: a controller then doesn't work the window, and the keyboard and mouse still do. VISE's log says which it is: "a controller works the wallpaper window" or "a controller can't work the wallpaper window".
-
-## The Wallpaper tile
-
-Each tap on the **Wallpaper** tile sets the next photo:
-
-newest photo → older photos → the phone's own wallpaper → newest photo again
-
-A photo taken since your last tap always comes first, so you can take a photo, go back to the home screen and tap Wallpaper. A short tip names the photo by when it was taken. The tile shows the middle of each photo; to show another part, set the photo from the Gallery.
-
-The tile sits after the phone's own apps. With other mods' tiles it can be on a later page of the home screen, which VISE's Next Page tile turns to.
 
 ## The game's own wallpapers
 
@@ -103,7 +93,7 @@ To go back to one of the game's own wallpapers, choose it in the phone's Setting
 
 Every key can be changed in `PhoneWallpaper.ini`, in the plugin's folder. A saved change works at once, without restarting the game. The controller's buttons can't be changed.
 
-With **Manage Mods** installed (a separate plugin, formerly called Mod Settings), the pause menu has a Manage Mods page that lists Phone Wallpaper's keys and changes them in the game.
+With **Manage Mods** installed (a separate plugin), the pause menu has a Manage Mods page that lists Phone Wallpaper's keys and changes them in the game.
 
 ## Settings (PhoneWallpaper.ini)
 
