@@ -27,7 +27,7 @@ Phone Wallpaper adds one file to VISE's `plugins` folder.
 > Phone Wallpaper has only been tested with VODKA as the Americas Launcher installs and starts it. It hasn't been tested without the launcher.
 >
 > - It reads your camera photos from `%LOCALAPPDATA%\larp\data\7952987A\storage`, VODKA's usual data folder (or from under `LARP_DATA_DIR`, when that is set). A portable VODKA that keeps its `data` folder beside `vodka.exe` keeps the photos there, and the plugin won't find them.
-> - It keeps its settings in `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`. It makes that folder itself, with `larp` and `mods` if they don't exist yet.
+> - It keeps its settings in a `PhoneWallpaper` folder in VODKA's mods folder, which it makes itself. With the current launcher that is `%LOCALAPPDATA%\AmericasLauncher\sources\vodka\target\release\mods\PhoneWallpaper`, in the `mods` folder beside `plugins`. Older launcher builds, and VODKA started without the launcher, use `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`.
 > - In `vise.log`, the line that starts `[PhoneWallpaper] v1.7.0 ready` names both folders.
 
 ## Installing
@@ -43,7 +43,7 @@ Phone Wallpaper adds one file to VISE's `plugins` folder.
    (paste it into File Explorer's address bar).
 4. Start the game.
 
-At the first start the plugin makes its own folder, `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`, with its settings file. Coming from an earlier version, the settings file loses the old Wallpaper tile's settings (`camera` and `pictures`) at the first start, and from 1.4.1 to 1.5.2 it also gets 1.6.0's keys; a key you changed stays yours.
+At the first start the plugin makes its own folder, `PhoneWallpaper` in VODKA's mods folder (with the current launcher, the `mods` folder beside `plugins`), with its settings file. Coming from an earlier version, the settings file loses the old Wallpaper tile's settings (`camera` and `pictures`) at the first start, and from 1.4.1 to 1.5.2 it also gets 1.6.0's keys; a key you changed stays yours.
 
 ## Setting a photo from the Gallery
 
@@ -96,7 +96,7 @@ With **Manage Mods** installed (a separate plugin), the pause menu has a Manage 
 
 ## Settings (PhoneWallpaper.ini)
 
-The file is in `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`. The keys are read again whenever it is saved; the other settings when the game starts.
+The file is in the plugin's `PhoneWallpaper` folder in VODKA's mods folder (see [What you need](#what-you-need)). The keys are read again whenever it is saved; the other settings when the game starts.
 
 | Setting | What it does |
 | --- | --- |
@@ -115,8 +115,8 @@ A key is a letter, a digit, Num0-Num9, F1-F4, F11-F24, Delete, Home, End, PageUp
 
 ## Files
 
-- `<VODKA>\plugins\PhoneWallpaper.asi`: the plugin, the only file it puts in VODKA's folder. `<VODKA>` is the folder with `vodka.exe` and VISE's `vise_core.dll`.
-- In `%LOCALAPPDATA%\larp\mods\PhoneWallpaper` (or in `PhoneWallpaper` under `LARP_MODS_DIR`, when that is set), made at the first start:
+- `<VODKA>\plugins\PhoneWallpaper.asi`: the plugin. `<VODKA>` is the folder with `vodka.exe` and VISE's `vise_core.dll`.
+- In `PhoneWallpaper` under the mods folder VODKA is given (`LARP_MODS_DIR`, else `%LOCALAPPDATA%\larp\mods`), made at the first start; with the current launcher that is `<VODKA>\mods\PhoneWallpaper`:
   - `PhoneWallpaper.ini`: the settings;
   - `modsettings.ini`: how the Manage Mods page shows this plugin and its keys;
   - `state.ini`: the last choice, the part of it shown, and the phone's own wallpaper.
@@ -125,7 +125,7 @@ The plugin only reads your photos. It never changes or moves them.
 
 ## Removing it
 
-Delete `PhoneWallpaper.asi` from VODKA's `plugins` folder and, if you like, the folder `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`. The phone goes back to its own wallpaper at the next start. Your photos stay in the game's gallery.
+Delete `PhoneWallpaper.asi` from VODKA's `plugins` folder and, if you like, its `PhoneWallpaper` folder in VODKA's mods folder (with the current launcher, the `mods` folder beside `plugins`). The phone goes back to its own wallpaper at the next start. Your photos stay in the game's gallery.
 
 ## How it works
 
