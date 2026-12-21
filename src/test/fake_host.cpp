@@ -1,6 +1,6 @@
-// Drives PhoneWallpaper.asi the way VISE does (init, ticks, shutdown) against
+// Drives FramedVI.asi the way VISE does (init, ticks, shutdown) against
 // the stand-in vise_core.dll beside it. Usage:
-//   fake_host <PhoneWallpaper.asi> <photo .jpg, 960x536> <scratch folder>
+//   fake_host <FramedVI.asi> <photo .jpg, 960x536> <scratch folder>
 // The .jpg goes into a stand-in camera gallery the way the game keeps photos.
 // 1.7.0 has no Wallpaper tile: a photo is set by the plugin itself, as the
 // one chosen in an earlier run (state.ini), once the phone opens.
@@ -402,15 +402,18 @@ void game_writes(FakeHome& home, uint64_t key)
 int main(int argc, char** argv)
 {
     if (argc < 4) {
-        std::printf("usage: fake_host <PhoneWallpaper.asi> <photo.jpg> <scratch folder>\n");
+        std::printf("usage: fake_host <FramedVI.asi> <photo.jpg> <scratch folder>\n");
         return 2;
     }
     const std::string scratch = argv[3];
     const std::string mods = scratch + "\\mods";
     const std::string data = scratch + "\\data";
     const std::string gallery = data + "\\7952987A\\storage";
-    const std::string ini_path = mods + "\\PhoneWallpaper\\PhoneWallpaper.ini";
-    const std::string state_path = mods + "\\PhoneWallpaper\\state.ini";
+    const std::string ini_path = mods + "\\FramedVI\\FramedVI.ini";
+    const std::string state_path = mods + "\\FramedVI\\state.ini";
+    // Up to 2.0.0 the mod's folder and settings had its old name (2.0.1 takes them).
+    const std::string old_folder = mods + "\\PhoneWallpaper";
+    const std::string old_ini_path = old_folder + "\\PhoneWallpaper.ini";
     for (const auto& dir : {scratch, mods, mods + "\\PhoneWallpaper", data, data + "\\7952987A", gallery})
         CreateDirectoryA(dir.c_str(), nullptr);
     // A camera photo taken 5 minutes ago, in both of the game's sizes (here
@@ -422,9 +425,12 @@ int main(int argc, char** argv)
         write_text(gallery + "\\GA812_5001", gallery_file(bytes, 5001, taken, 536, 536));
     };
     put_photo(jpeg);
-    // A settings file as 1.2.0 to 1.6.0 had them: camera and pictures (the
-    // Wallpaper tile's) go.
-    write_text(ini_path, "camera=1\r\npictures=" + scratch + "\\pictures\r\n");
+    // A settings file as 1.2.0 to 1.6.0 had them, in the folder of the mod's
+    // old name: taken from there at the first start (2.0.1), and camera and
+    // pictures (the Wallpaper tile's) go. The old plugin's modsettings.ini goes.
+    const std::string old_ini = "camera=1\r\npictures=" + scratch + "\\pictures\r\n";
+    write_text(old_ini_path, old_ini);
+    write_text(old_folder + "\\modsettings.ini", "[mod]\r\nname=Phone Wallpaper\r\nfile=PhoneWallpaper.ini\r\n");
     SetEnvironmentVariableA("LARP_MODS_DIR", mods.c_str());
     SetEnvironmentVariableA("LARP_DATA_DIR", data.c_str());
     g_home_a[0x50 / 8] = kOwnA;
@@ -476,12 +482,35 @@ int main(int argc, char** argv)
     host.query_capability = &host_query_capability;
     host.read_log = &host_read_log;
 
+    // --- (2.0.1) PhoneWallpaper.asi beside it: it stays off, nothing touched ---
+    {
+        const std::string beside = scratch + "\\plugins-old";
+        CreateDirectoryA(beside.c_str(), nullptr);
+        CopyFileA(argv[1], (beside + "\\FramedVI.asi").c_str(), FALSE);
+        write_text(beside + "\\PhoneWallpaper.asi", "the old plugin");
+        HMODULE twin = LoadLibraryA((beside + "\\FramedVI.asi").c_str());
+        auto twin_init = twin ? get<vise_plugin_entry_fn>(twin, "vise_plugin_init") : nullptr;
+        vise_plugin_info_v1 twin_info{};
+        const vise_status_t twin_status = twin_init ? twin_init(&host, &twin_info) : VISE_ERR_INTERNAL;
+        check(twin && twin != plugin && twin_status == VISE_ERR_UNAVAILABLE && g_tick == nullptr &&
+                  has(g_log, "FramedVI stays off: PhoneWallpaper.asi, its plugin under the mod's old name") &&
+                  GetFileAttributesA((mods + "\\FramedVI").c_str()) == INVALID_FILE_ATTRIBUTES &&
+                  read_text(old_ini_path) == old_ini,
+              "PhoneWallpaper.asi beside it: init says unavailable, no tick, no settings touched");
+        if (twin)
+            FreeLibrary(twin);
+    }
+
     // --- first run: no earlier choice ---
     vise_plugin_info_v1 info{};
     check(init(&host, &info) == VISE_OK, "init ok");
-    check(info.abi_major == 1 && std::string(info.name.data, info.name.len) == "PhoneWallpaper",
+    check(info.abi_major == 1 && std::string(info.name.data, info.name.len) == "FramedVI",
           "plugin info filled");
     check(g_tick != nullptr, "tick registered");
+    check(has(g_log, "settings taken from the mod's old folder") &&
+              GetFileAttributesA((old_folder + "\\modsettings.ini").c_str()) == INVALID_FILE_ATTRIBUTES &&
+              read_text(old_ini_path) == old_ini,
+          "the old folder's settings taken (it keeps them; its modsettings.ini goes)");
     const std::string ini = read_text(ini_path);
     check(!has(ini, "camera") && !has(ini, "pictures") && has(ini, "\r\ngallery_key=P\r\n") &&
               has(ini, "\r\nmove_left_key=Left\r\n") && has(ini, "\r\nmove_down_key=Down\r\n") &&
@@ -522,7 +551,7 @@ int main(int argc, char** argv)
     run(0.3);
     check(has(g_log, "the phone's own wallpaper: 0x5555666677778888"),
           "the phone's own wallpaper read again (another home)");
-    check(wallpaper_sets() == sets + 1 && wallpaper() == key_for("phone_wallpaper_a") &&
+    check(wallpaper_sets() == sets + 1 && wallpaper() == key_for("framedvi_a") &&
               has(g_log, "'camera:5001' (343x536 from 960x536), set again from the last run") &&
               last_w() == 343 && last_h() == 536,
           "then the camera photo is set again from its gallery file, cut to the phone's shape");
@@ -598,8 +627,8 @@ int main(int argc, char** argv)
     auto vise_notify = get<void (*)(NotifyFn, uint64_t)>(core, "fake_vise_notify");
     check(vise_notify != nullptr, "the stand-in core calls the hooked function as VISE does");
     const std::string photo_state = photo_state_with("own=0x1111222233334444\r\n");
-    const uint64_t photo_a = key_for("phone_wallpaper_a");
-    const uint64_t photo_b = key_for("phone_wallpaper_b");
+    const uint64_t photo_a = key_for("framedvi_a");
+    const uint64_t photo_b = key_for("framedvi_b");
     const auto is_photo = [&](uint64_t key) { return key == photo_a || key == photo_b; };
     // VISE at a home's registration, and after the game's write: its key, told of.
     const auto vise_writes = [&](FakeHome& home, uint64_t key) {
@@ -916,11 +945,11 @@ int main(int argc, char** argv)
     check(has_picture != nullptr && last_name != nullptr && tips != nullptr && last_light != nullptr,
           "13: the stand-in core says which pictures it holds, and how light the last one is");
     {
-        constexpr char kLockEvent[] = "phone_wallpaper:lock_screen";
-        constexpr char kSettingsEvent[] = "phone_wallpaper:settings";
-        constexpr char kHomeEvent[] = "phone_wallpaper:home";
-        constexpr char kHello[] = "phone_wallpaper:hello";
-        constexpr char kHello200[] = "{\"version\":\"2.0.0\",\"wallpaper\":1}";
+        constexpr char kLockEvent[] = "framedvi:lock_screen";
+        constexpr char kSettingsEvent[] = "framedvi:settings";
+        constexpr char kHomeEvent[] = "framedvi:home";
+        constexpr char kHello[] = "framedvi:hello";
+        constexpr char kHello201[] = "{\"version\":\"2.0.1\",\"wallpaper\":1}";
         host.subscribe_event = &host_subscribe_event;
         host.unsubscribe_event = &host_unsubscribe_event;
         host.emit_event = &host_emit_event;
@@ -967,28 +996,28 @@ int main(int argc, char** argv)
         const std::size_t settings_a = sent_count(kSettingsEvent);
         check(deliver(kHello, "{\"version\":\"1.9.9\"}") == 1, "13a: a hello of another version delivered");
         run(1.0);
-        check(has(g_log, "the lock screen's script is 1.9.9, this plugin 2.0.0: put in both from the same FramedVI") &&
+        check(has(g_log, "the lock screen's script is 1.9.9, this plugin 2.0.1: put in both from the same FramedVI") &&
                   has(g_log, "the lock screen's script is running but can't show a photo") &&
-                  sent_count(kLockEvent) == 0 && !has_picture("phone_wallpaper_lock"),
+                  sent_count(kLockEvent) == 0 && !has_picture("framedvi_lock"),
               "13a: no photo offered, nothing sent of one, no picture; the versions logged");
         home = last_sent(kHomeEvent);
         check(sent_count(kSettingsEvent) == settings_a + 1 && sent_count(kHomeEvent) == homes0 + 1 && home &&
                   home->payload.rfind(want_home, 0) == 0,
               "13a: after its hello: lock_screen and the home again");
-        // b) 2.0.0: the photo from the last run, cut to the lock screen's shape, and its script told.
+        // b) 2.0.1: the photo from the last run, cut to the lock screen's shape, and its script told.
         const int rgba_b = rgba_calls();
         g_log.clear();
-        check(deliver(kHello, kHello200) == 1, "13b: a hello of 2.0.0 delivered");
+        check(deliver(kHello, kHello201) == 1, "13b: a hello of 2.0.1 delivered");
         run(1.0);
         char want[200];
         std::snprintf(want, sizeof want,
-                      "{\"photo\":true,\"key\":\"0x%016llX\",\"name\":\"phone_wallpaper_lock\",\"width\":307,"
+                      "{\"photo\":true,\"key\":\"0x%016llX\",\"name\":\"framedvi_lock\",\"width\":307,"
                       "\"height\":536,\"dim\":0.30}",
-                      static_cast<unsigned long long>(key_for("phone_wallpaper_lock")));
+                      static_cast<unsigned long long>(key_for("framedvi_lock")));
         const Emitted* told = last_sent(kLockEvent);
         check(has(g_log, "the lock screen's script is running: the wallpaper window offers the lock screen") &&
-                  !has(g_log, "put in both from the same") && has_picture("phone_wallpaper_lock") &&
-                  rgba_calls() == rgba_b + 1 && std::string(last_name()) == "phone_wallpaper_lock" &&
+                  !has(g_log, "put in both from the same") && has_picture("framedvi_lock") &&
+                  rgba_calls() == rgba_b + 1 && std::string(last_name()) == "framedvi_lock" &&
                   last_w() == 307 && last_h() == 536,
               "13b: the lock screen's photo from the last run is read, cut to its shape (307x536 of 960x536)");
         check(told && told->payload == want && (told->flags & VISE_EVENT_EMIT_DEFERRED) != 0,
@@ -1000,7 +1029,7 @@ int main(int argc, char** argv)
         // c) Its script again (reloaded): told again, the photo not read again.
         const std::size_t sent_c = sent_count(kLockEvent);
         const std::size_t settings_c = sent_count(kSettingsEvent);
-        deliver(kHello, "{ \"wallpaper\" : 1, \"version\" : \"2.0.0\" }");
+        deliver(kHello, "{ \"wallpaper\" : 1, \"version\" : \"2.0.1\" }");
         run(0.5);
         told = last_sent(kLockEvent);
         check(sent_count(kLockEvent) == sent_c + 1 && told && told->payload == want && rgba_calls() == rgba_b + 1 &&
@@ -1015,16 +1044,16 @@ int main(int argc, char** argv)
         run(1.0);
         told = last_sent(kLockEvent);
         check(told && told->payload == "{\"photo\":false}" &&
-                  has(g_log, "lock_screen_photo read again from PhoneWallpaper.ini: off") &&
+                  has(g_log, "lock_screen_photo read again from FramedVI.ini: off") &&
                   has(g_log, "the lock screen shows its own background (lock_screen_photo is off)") &&
-                  has_picture("phone_wallpaper_lock"),
+                  has_picture("framedvi_lock"),
               "13d: lock_screen_photo off: the lock screen's own background at once; the picture kept");
         // e) On again: the photo again, not read again.
         Sleep(30);
         write_text(ini_path, ini_on);
         run(1.0);
         told = last_sent(kLockEvent);
-        check(told && told->payload == want && has(g_log, "lock_screen_photo read again from PhoneWallpaper.ini: on") &&
+        check(told && told->payload == want && has(g_log, "lock_screen_photo read again from FramedVI.ini: on") &&
                   rgba_calls() == rgba_b + 1,
               "13e: on again: the photo again, without reading it again");
         // f) lock_screen off in the settings (as Manage Mods writes it): its script told at once.
@@ -1037,14 +1066,14 @@ int main(int argc, char** argv)
         run(1.0);
         setting = last_sent(kSettingsEvent);
         check(setting && setting->payload == "{\"lock_screen\":false}" &&
-                  has(g_log, "lock_screen read again from PhoneWallpaper.ini: off") && sent_count(kLockEvent) == sent_f,
+                  has(g_log, "lock_screen read again from FramedVI.ini: off") && sent_count(kLockEvent) == sent_f,
               "13f: lock_screen off: its script told at once; the photo's event not sent again");
         Sleep(30);
         write_text(ini_path, ini_on);
         run(1.0);
         setting = last_sent(kSettingsEvent);
         check(setting && setting->payload == "{\"lock_screen\":true}" &&
-                  has(g_log, "lock_screen read again from PhoneWallpaper.ini: on"),
+                  has(g_log, "lock_screen read again from FramedVI.ini: on"),
               "13f: on again: told at once");
         shutdown(&host);
         check(listening_any() == 0, "13: shutdown stops listening");
@@ -1056,7 +1085,7 @@ int main(int argc, char** argv)
         check(init(&host, &info) == VISE_OK, "13g: init ok");
         run(0.5);
         const int rgba_g = rgba_calls();
-        deliver(kHello, kHello200);
+        deliver(kHello, kHello201);
         run(1.0);
         told = last_sent(kLockEvent);
         check(has(g_log, "'camera:9999' is gone; the lock screen keeps its own background") && told &&
@@ -1074,7 +1103,7 @@ int main(int argc, char** argv)
         check(has(g_log, "(lock_screen_photo is off)"), "13h: the log says it is off");
         run(0.5);
         const int rgba_h = rgba_calls();
-        deliver(kHello, kHello200);
+        deliver(kHello, kHello201);
         run(1.0);
         told = last_sent(kLockEvent);
         check(told && told->payload == "{\"photo\":false}" && rgba_calls() == rgba_h,
@@ -1096,7 +1125,7 @@ int main(int argc, char** argv)
             info = {};
             check(init(&host, &info) == VISE_OK, "13i: init ok");
             run(0.5);
-            deliver(kHello, kHello200);
+            deliver(kHello, kHello201);
             run(1.0);
             told = last_sent(kLockEvent);
             lock_light[i] = last_light();

@@ -1,5 +1,5 @@
 // A stand-in vise_core.dll: hands out a game UI table whose calls record
-// what PhoneWallpaper.asi asks for, so its tick can be driven without a game.
+// what FramedVI.asi asks for, so its tick can be driven without a game.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 

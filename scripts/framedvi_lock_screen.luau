@@ -1,5 +1,5 @@
 --!nocheck
--- FramedVI's lock screen (a VISE script; MIT). Goes with plugins\PhoneWallpaper.asi, its plugin.
+-- FramedVI's lock screen (a VISE script; MIT). Goes with plugins\FramedVI.asi, its plugin.
 --
 -- Taking the phone out shows a lock screen on the phone's own screen: the game's time, the
 -- weather now and for the next hours, and the phone's reminders. Up again opens the phone as
@@ -9,19 +9,19 @@
 --
 -- The lock screen shows only when the player takes the phone out (Up on the keyboard, up on the
 -- d-pad, or the game's phone button, a few seconds before at most): a phone the game brings out
--- by itself, for a call or a mission, opens as it always did. lock_screen in PhoneWallpaper.ini
+-- by itself, for a call or a mission, opens as it always did. lock_screen in FramedVI.ini
 -- turns it off (the plugin reads the file and sends the setting; Manage Mods shows it).
 --
 -- How it gets on the phone: a render target of ours is swapped in for the phone's screen and
 -- given back on unlock, as Phone Kit (dazacode/phone-kit, MIT OR Apache-2.0) shows its apps; the
 -- way was worked out by vise-trailer (bagelshootingvertigo) and Palmshift (Piixell).
 -- The reminders: the plugin finds the phone's home screen in VISE's log and sends its address
--- (event phone_wallpaper:home); this script reads the home's reminders list with VISE's
+-- (event framedvi:home); this script reads the home's reminders list with VISE's
 -- checked reads, which cannot crash the game.
 -- A photo behind it: the plugin (the wallpaper window's Lock screen choice) sends a picture it
--- holds, cut to the screen's shape (event phone_wallpaper:lock_screen), after this script's
+-- holds, cut to the screen's shape (event framedvi:lock_screen), after this script's
 -- hello says it can show one (wallpaper = 1). The photo is darkened so the text stays readable.
-local VERSION = "2.0.0"
+local VERSION = "2.0.1"
 local DEBUG = false -- true: log each step of the lock (for tests)
 
 local D = require("ui_kit_draw")
@@ -81,7 +81,7 @@ end
 -- Read each tick for presses (the player's own bindings, keyboard or pad).
 local READ = { "up", "down", "accept", "alt" }
 
-local function log(s) vise.log("[phone_wallpaper_lock_screen] " .. s) end
+local function log(s) vise.log("[framedvi_lock_screen] " .. s) end
 local function debug(s) if DEBUG then log(s) end end
 local function call(name, sig, ...) return N.call(name, sig, ...) end
 local function try(name, sig, ...)
@@ -218,7 +218,7 @@ end
 
 local home_addr = nil -- the phone's home screen, from the plugin
 local plugin_seen = false
-vise.events.on("phone_wallpaper:home", function(p)
+vise.events.on("framedvi:home", function(p)
 	if type(p) == "table" and type(p.home) == "string" then
 		home_addr = tonumber((p.home:gsub("^0[xX]", "")), 16)
 		plugin_seen = true
@@ -260,7 +260,7 @@ local function read_reminders()
 end
 
 -- ---- drawing -------------------------------------------------------------------------------
-local ATLAS_PATH = "phone_wallpaper_lock_screen/atlas.png"
+local ATLAS_PATH = "framedvi_lock_screen/atlas.png"
 local atlas = nil -- the picture, false when it could not be loaded
 local CELLS = {
 	"sun", "moon", "partly_day", "partly_night", "cloud", "overcast", "drizzle", "rain",
@@ -648,7 +648,7 @@ local raw_up_at, raw_seen_at = -10, -10 -- VISE's last press of Up, and when it 
 local game_was_down = false -- the game's up or phone button was down on the last tick
 local lock_wanted = nil -- when the phone came out by the player's press, until the lock starts
 local covered = false -- the lock being taken off was on the phone's screen (its controls are ours)
-local enabled = true -- lock_screen in PhoneWallpaper.ini, as the plugin sends it
+local enabled = true -- lock_screen in FramedVI.ini, as the plugin sends it
 local out_at = 0
 local block_until = 0
 local home_gone_at = nil -- while locked: when the home was last seen closed
@@ -658,18 +658,18 @@ local held_before = {}
 local toggled_at, paged_at = -10, -10 -- the last list toggle and page turn
 local said_no_plugin = false
 
--- lock_screen in PhoneWallpaper.ini, as the plugin reads it: when the game starts and after each
+-- lock_screen in FramedVI.ini, as the plugin reads it: when the game starts and after each
 -- change.
-vise.events.on("phone_wallpaper:settings", function(p)
+vise.events.on("framedvi:settings", function(p)
 	if type(p) ~= "table" or type(p.lock_screen) ~= "boolean" or p.lock_screen == enabled then return end
 	enabled = p.lock_screen
-	log(enabled and "the lock screen is on (PhoneWallpaper.ini)" or "the lock screen is off (PhoneWallpaper.ini)")
+	log(enabled and "the lock screen is on (FramedVI.ini)" or "the lock screen is off (FramedVI.ini)")
 end)
 
 -- The plugin's photo for the lock screen: {photo = true, key = "0x...", name = "...",
 -- dim = 0 to 0.8} or {photo = false}. The newest counts at once (the plugin replaces its
 -- picture in place, so a new photo can come with the same key and name).
-vise.events.on("phone_wallpaper:lock_screen", function(p)
+vise.events.on("framedvi:lock_screen", function(p)
 	if type(p) ~= "table" then return end
 	if p.photo == true and type(p.key) == "string" and string.match(p.key, "^0x%x+$")
 		and type(p.name) == "string" and string.match(p.name, "^[%w_%-%.]+$") then
@@ -819,7 +819,7 @@ local function tick(dt)
 	local t = vise.time.clock()
 	if not said_hello then
 		said_hello = true
-		vise.events.emit("phone_wallpaper:hello", { version = VERSION, wallpaper = 1 })
+		vise.events.emit("framedvi:hello", { version = VERSION, wallpaper = 1 })
 	end
 	-- Presses, read every tick so each counts once. The game's phone button and up (Up and the
 	-- d-pad's up unless rebound) are never taken from the game, so any pad or key it takes counts.
@@ -906,7 +906,7 @@ local function tick(dt)
 			values, reminders, read_at = read_values(), read_reminders(), t
 			if not plugin_seen and not said_no_plugin then
 				said_no_plugin = true
-				log("no reminders: PhoneWallpaper.asi has not sent the phone's home (is its 2.0.0 in plugins\\?)")
+				log("no reminders: FramedVI.asi has not sent the phone's home (is it in plugins\\?)")
 			end
 			debug(string.format("locked: home %s, reminders %s", home_addr and string.format("%X", home_addr) or "none",
 				reminders and (reminders.count .. " (" .. #reminders.items .. " read)") or "not read"))

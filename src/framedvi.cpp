@@ -1,9 +1,11 @@
-// PhoneWallpaper.asi, FramedVI's plugin: your photos on the phone's home and
-// lock screens. A VISE native plugin for GTA VI (1.0.2.1) running under VODKA.
+// FramedVI.asi, FramedVI's plugin: your photos on the phone's home and lock
+// screens. A VISE native plugin for GTA VI (1.0.2.1) running under VODKA.
 //
-// The mod is called FramedVI since 2.0.0 (Phone Wallpaper before). Its files
-// keep the old name: PhoneWallpaper.asi, PhoneWallpaper.ini and the
-// PhoneWallpaper folder, so an update moves nothing.
+// The mod was called Phone Wallpaper up to 1.8.0, and in 2.0.0 its files
+// still had that name (PhoneWallpaper.asi, <mods>\PhoneWallpaper and its
+// FramedVI.ini). From 2.0.1 they are FramedVI's: the first start takes
+// the settings from the old folder, and the plugin stays off while
+// PhoneWallpaper.asi is still beside it (see "the mod's old name").
 //
 // Sets a photo of yours as the phone's wallpaper from the phone's Gallery
 // app: the wallpaper window (below) shows the part of it the phone will show.
@@ -20,7 +22,7 @@
 // thread of ours, then handed to VISE as pixels (picture_rgba): nothing is
 // written into the game's or VISE's folders.
 //
-// Settings: <mods>\PhoneWallpaper\PhoneWallpaper.ini (written with its
+// Settings: <mods>\FramedVI\FramedVI.ini (written with its
 // defaults when missing); the picture chosen is kept in state.ini beside it
 // and set again at the next start. <mods> is LARP_MODS_DIR, or
 // %LOCALAPPDATA%\larp\mods.
@@ -44,7 +46,7 @@
 // The lock screen (2.0.0; up to then Phone Lock Screen, a mod of its own):
 // taking the phone out shows a lock screen with the game's time, the weather
 // and the phone's reminders; Up again opens the phone. The mod's script draws
-// it (scripts\phone_wallpaper_lock_screen.luau, its pictures in the folder of
+// it (scripts\framedvi_lock_screen.luau, its pictures in the folder of
 // that name). This plugin gives the script what a script can't get by
 // itself: the phone's home screen, for the reminders (VISE's log says where
 // it is, see "the phone's own wallpaper"), and lock_screen from the settings,
@@ -88,7 +90,7 @@
 // (ManageMods.asi) lists this mod and changes its keys. modsettings.ini
 // beside the settings tells it which keys there are (written at start when
 // it is missing or not this version's); the page writes a changed key into
-// PhoneWallpaper.ini, and the keys are read again within half a second of
+// FramedVI.ini, and the keys are read again within half a second of
 // the file changing (the other settings still at the next start). The keys a
 // setting can name are the page's too (modsettings.hpp).
 //
@@ -146,7 +148,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr const char* kVersion = "2.0.0";
+constexpr const char* kVersion = "2.0.1";
 // phone_home_background_01, the phone's first stock wallpaper: "the phone's
 // own" when the one the game shows was never read.
 constexpr uint64_t kStockWallpaper = 0xC58E8A5D46542B25ull;
@@ -421,7 +423,7 @@ bool make_folders(const std::wstring& folder)
 // ----------------------------------------------------------- settings ----
 
 // The keys: gallery_key and the wallpaper window's. Read at start, and again
-// whenever PhoneWallpaper.ini changes (the pause menu's Manage Mods page
+// whenever FramedVI.ini changes (the pause menu's Manage Mods page
 // writes it): each read makes a new Keys, handed to the threads whole.
 struct Keys {
     uint32_t gallery = 'P';       // opens the wallpaper window (0: off)
@@ -442,8 +444,13 @@ struct Settings {
     Keys keys;
 };
 
+// The settings file's first line, and the one up to 2.0.0 (the mod's old
+// name), swapped for it by upgrade_settings.
+const char kHeaderLine[] = "; FramedVI (VISE plugin FramedVI.asi): settings, read at game start.\r\n";
+const char kHeaderLine200[] = "; PhoneWallpaper (VISE plugin PhoneWallpaper.asi): settings, read at game start.\r\n";
+
 const char kDefaultSettings[] =
-    "; PhoneWallpaper (VISE plugin PhoneWallpaper.asi): settings, read at game start.\r\n"
+    "; FramedVI (VISE plugin FramedVI.asi): settings, read at game start.\r\n"
     ";\r\n"
     "; aspect: width / height of the part of each picture shown (its middle).\r\n"
     ";   The phone's screen is about 0.64.\r\n"
@@ -635,6 +642,9 @@ std::string keys_comment(const char* block)
 bool upgrade_settings(std::string& text)
 {
     const std::string before = text;
+    // Up to 2.0.0 the first line named the mod's old name: the one of now.
+    if (const auto at = text.find(kHeaderLine200); at != std::string::npos)
+        text.replace(at, std::strlen(kHeaderLine200), kHeaderLine);
     // 1.2.0 to 1.6.0's camera and pictures (the Wallpaper tile's): their
     // comments as those versions wrote them, and their lines; the tips comment
     // of now in place of theirs.
@@ -815,7 +825,8 @@ bool gallery_refused(uint32_t vk)
     return is_arrow(vk) || vk == VK_SPACE;
 }
 
-std::wstring mod_folder()
+// The mods folder: LARP_MODS_DIR, else %LOCALAPPDATA%\larp\mods.
+std::wstring mods_folder()
 {
     auto mods = env(L"LARP_MODS_DIR");
     if (mods.empty()) {
@@ -826,7 +837,21 @@ std::wstring mod_folder()
     }
     while (!mods.empty() && (mods.back() == L'\\' || mods.back() == L'/'))
         mods.pop_back();
-    return mods + L"\\PhoneWallpaper";
+    return mods;
+}
+
+// The mod's folder there (2.0.1; see old_mod_folder for the one before).
+std::wstring mod_folder()
+{
+    const auto mods = mods_folder();
+    return mods.empty() ? std::wstring{} : mods + L"\\FramedVI";
+}
+
+// Its folder up to 2.0.0, under the mod's old name.
+std::wstring old_mod_folder()
+{
+    const auto mods = mods_folder();
+    return mods.empty() ? std::wstring{} : mods + L"\\PhoneWallpaper";
 }
 
 // Where the game keeps the Camera app's photos: the title's persistent
@@ -877,7 +902,7 @@ Settings load_settings(const std::wstring& folder)
     Settings settings;
     Pairs pairs;
     if (!folder.empty()) {
-        const auto path = folder + L"\\PhoneWallpaper.ini";
+        const auto path = folder + L"\\FramedVI.ini";
         if (auto bytes = read_file(path, 64 * 1024)) {
             // Upgraded first, so this run has the settings it writes.
             if (upgrade_settings(*bytes))
@@ -922,8 +947,8 @@ std::string mod_info_text()
         "In the wallpaper window: closes it and keeps the wallpaper as it was (Esc does too)."};
     std::string text = std::string(
                            "; What the pause menu's Manage Mods page (ManageMods.asi) shows of FramedVI.\r\n"
-                           "; Its plugin, PhoneWallpaper.asi, writes this file at start: a change here is\r\n"
-                           "; not kept. The keys themselves are in PhoneWallpaper.ini.\r\n"
+                           "; Its plugin, FramedVI.asi, writes this file at start: a change here is\r\n"
+                           "; not kept. The keys themselves are in FramedVI.ini.\r\n"
                            "[mod]\r\n"
                            "name=FramedVI\r\n"
                            "version=") +
@@ -931,7 +956,8 @@ std::string mod_info_text()
                        "\r\n"
                        "about=Your camera photos as the phone's wallpaper, set from its Gallery, and a lock "
                        "screen with the game's time, the weather and the phone's reminders.\r\n"
-                       "file=PhoneWallpaper.ini\r\n"
+                       "link=https://github.com/jazzuui/FramedVI\r\n"
+                       "file=FramedVI.ini\r\n"
                        "live=1\r\n"
                        "\r\n"
                        "[key]\r\n"
@@ -963,16 +989,84 @@ void write_mod_info(const std::wstring& folder)
         write_file(path, text);
 }
 
-// PhoneWallpaper.ini's last write (false: it can't be looked at now).
+// FramedVI.ini's last write (false: it can't be looked at now).
 bool settings_written(const std::wstring& folder, FILETIME& written)
 {
     WIN32_FILE_ATTRIBUTE_DATA data{};
     if (folder.empty() ||
-        !GetFileAttributesExW((folder + L"\\PhoneWallpaper.ini").c_str(), GetFileExInfoStandard, &data))
+        !GetFileAttributesExW((folder + L"\\FramedVI.ini").c_str(), GetFileExInfoStandard, &data))
         return false;
     written = data.ftLastWriteTime;
     return true;
 }
+
+// --------------------------------------------------- the mod's old name ----
+// Up to 2.0.0 the plugin was PhoneWallpaper.asi and kept its settings in
+// <mods>\PhoneWallpaper\PhoneWallpaper.ini (2.0.1 renamed them all).
+//
+// The first start of FramedVI.asi takes them from there when its own
+// settings file isn't there yet: the settings and state.ini (the photos set
+// and their parts) are copied, and the old folder's modsettings.ini (the old
+// plugin's, written at each start) goes, so Manage Mods doesn't show that
+// folder as a mod of its own. The rest of the old folder stays; it can go.
+// Returns what the log says of it (empty: nothing to take).
+std::string carry_over(const std::wstring& old_folder, const std::wstring& folder)
+{
+    if (old_folder.empty() || folder.empty())
+        return {};
+    const std::wstring settings = folder + L"\\FramedVI.ini";
+    const std::wstring old_settings = old_folder + L"\\PhoneWallpaper.ini";
+    if (GetFileAttributesW(settings.c_str()) != INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(old_settings.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return {};
+    if (!make_folders(folder) || !CopyFileW(old_settings.c_str(), settings.c_str(), TRUE))
+        return "the settings could not be taken from '" + utf8(old_settings) + "' (error " +
+               std::to_string(GetLastError()) + ")";
+    std::string text = "settings taken from the mod's old folder '" + utf8(old_folder) + "': PhoneWallpaper.ini";
+    const std::wstring old_state = old_folder + L"\\state.ini";
+    if (GetFileAttributesW(old_state.c_str()) != INVALID_FILE_ATTRIBUTES &&
+        CopyFileW(old_state.c_str(), (folder + L"\\state.ini").c_str(), TRUE))
+        text += " and state.ini";
+    if (DeleteFileW((old_folder + L"\\modsettings.ini").c_str()))
+        text += "; its modsettings.ini removed";
+    return text + "; the old folder can be deleted";
+}
+
+// The plugin under the mod's old name in `folder` (VISE's plugins folder, the
+// one this plugin was loaded from): its path, or empty when it isn't there or
+// when this plugin is that file itself (`self`: this plugin's file name).
+std::wstring old_plugin_in(const std::wstring& folder, const std::wstring& self)
+{
+    if (folder.empty() || lower(self) == L"phonewallpaper.asi")
+        return {};
+    const std::wstring old = folder + L"\\PhoneWallpaper.asi";
+    const DWORD attributes = GetFileAttributesW(old.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY) ? old : std::wstring{};
+}
+
+// The same, beside the file this code was loaded from.
+std::wstring old_plugin_beside()
+{
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&old_plugin_beside), &self))
+        return {};
+    wchar_t path[2048];
+    const DWORD n = GetModuleFileNameW(self, path, static_cast<DWORD>(std::size(path)));
+    if (n == 0 || n >= std::size(path))
+        return {};
+    const std::wstring file(path, n);
+    const auto slash = file.find_last_of(L"\\/");
+    if (slash == std::wstring::npos)
+        return {};
+    return old_plugin_in(file.substr(0, slash), file.substr(slash + 1));
+}
+
+// What the log says when the old plugin is beside this one.
+const char kOldPluginText[] =
+    "FramedVI stays off: PhoneWallpaper.asi, its plugin under the mod's old name, is still in VISE's "
+    "plugins folder, and both would answer the same keys. Delete PhoneWallpaper.asi (FramedVI.asi "
+    "replaces it) and start the game again.";
 
 // The keys for the log: "P; Left Right Up Down U O Ö N" (a key that is off: -).
 std::string keys_text(const Keys& keys)
@@ -1056,7 +1150,7 @@ bool save_state(const std::wstring& folder, const State& state)
 {
     if (folder.empty() || !make_folders(folder))
         return false;
-    std::string text = "; PhoneWallpaper: the photo set last (empty: the phone's own), the part of it\r\n"
+    std::string text = "; FramedVI: the photo set last (empty: the phone's own), the part of it\r\n"
                        "; shown, and the phone's own wallpaper. Kept by the plugin.\r\n";
     text += "current=" + utf8(state.current) + "\r\n";
     text += "current_stamp=" + std::to_string(state.current_stamp) + "\r\n";
@@ -3118,7 +3212,7 @@ std::optional<std::string> json_string(const std::string& json, const char* key)
     return text;
 }
 
-#ifndef PHONE_WALLPAPER_TEST
+#ifndef FRAMEDVI_TEST
 
 namespace {
 
@@ -3578,7 +3672,7 @@ struct Plugin {
     uint64_t slot_keys[2]{};
     int slot_shown = -1;
     int ready_slot = -1;
-    // The keys now: replaced whole when PhoneWallpaper.ini changes (the
+    // The keys now: replaced whole when FramedVI.ini changes (the
     // pause menu's Manage Mods page writes it); each thread takes them with
     // keys_now(). The tick looks at the file's time every half second.
     std::shared_ptr<const Keys> keys;
@@ -3678,7 +3772,7 @@ void log(vise_log_level_t level, const std::string& text)
 {
     if (!g_plugin || !g_plugin->host || !g_plugin->host->log)
         return;
-    const std::string line = "[PhoneWallpaper] " + text;
+    const std::string line = "[FramedVI] " + text;
     g_plugin->host->log(g_plugin->host->ctx, level, {line.data(), line.size()});
 }
 
@@ -3689,7 +3783,7 @@ std::shared_ptr<const Keys> keys_now(const Plugin& p)
 }
 
 // Every half second: the keys, lock_screen and lock_screen_photo read again
-// when PhoneWallpaper.ini was written since (the pause menu's Manage Mods
+// when FramedVI.ini was written since (the pause menu's Manage Mods
 // page changes them while the game runs). The other settings wait for the
 // next start.
 void watch_settings(Plugin& p)
@@ -3700,7 +3794,7 @@ void watch_settings(Plugin& p)
     FILETIME written{};
     if (!settings_written(p.folder, written) || CompareFileTime(&written, &p.settings_written) == 0)
         return;
-    const auto bytes = read_file(p.folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+    const auto bytes = read_file(p.folder + L"\\FramedVI.ini", 64 * 1024);
     if (!bytes)
         return;   // being written: the next look
     p.settings_written = written;
@@ -3711,7 +3805,7 @@ void watch_settings(Plugin& p)
         p.settings.lock_screen = lock_screen;
         p.lock_off.store(lock_screen ? 0 : 1);
         p.settings_dirty = true;
-        log(VISE_LOG_INFO, std::string("lock_screen read again from PhoneWallpaper.ini: ") +
+        log(VISE_LOG_INFO, std::string("lock_screen read again from FramedVI.ini: ") +
                                (lock_screen ? "on" : "off"));
     }
     // The lock screen's photo on or off (1.8.0): told at the next tick.
@@ -3720,7 +3814,7 @@ void watch_settings(Plugin& p)
         p.settings.lock_photo = lock_photo;
         p.lock_photo_on.store(lock_photo);
         p.lock_dirty = true;
-        log(VISE_LOG_INFO, std::string("lock_screen_photo read again from PhoneWallpaper.ini: ") +
+        log(VISE_LOG_INFO, std::string("lock_screen_photo read again from FramedVI.ini: ") +
                                (lock_photo ? "on" : "off"));
     }
     std::shared_ptr<const Keys> fresh = std::make_shared<Keys>(read_keys(pairs));
@@ -3728,7 +3822,7 @@ void watch_settings(Plugin& p)
     if (now == keys_text(*keys_now(p)))
         return;
     std::atomic_store(&p.keys, fresh);
-    log(VISE_LOG_INFO, "keys read again from PhoneWallpaper.ini: " + now);
+    log(VISE_LOG_INFO, "keys read again from FramedVI.ini: " + now);
 }
 
 void tip(Plugin& p, const std::string& text)
@@ -4113,7 +4207,7 @@ void apply_ready(Plugin& p)
     if (!p.ready_key) {
         // The slot not on the screen now.
         const int slot = p.slot_shown == 0 ? 1 : 0;
-        const std::string picture_name = slot ? "phone_wallpaper_b" : "phone_wallpaper_a";
+        const std::string picture_name = slot ? "framedvi_b" : "framedvi_a";
         uint64_t key = 0;
         const auto status = p.api.picture_rgba(p.api.ctx, picture_name.c_str(), d.width, d.height,
                                                d.rgba.data(), d.rgba.size(), &key);
@@ -4178,21 +4272,21 @@ void apply_ready(Plugin& p)
 }
 
 // ------------------------------------------------------ the lock screen ----
-// (2.0.0) The mod's script, scripts\phone_wallpaper_lock_screen.luau, shows a
+// (2.0.0) The mod's script, scripts\framedvi_lock_screen.luau, shows a
 // lock screen when the player takes the phone out, drawn over all of the
 // phone's screen (up to 2.0.0 that was Phone Lock Screen, a mod of its own,
 // with a plugin of its own for what this plugin now sends). The script says
-// hello once it runs (phone_wallpaper:hello,
-// {"version":"2.0.0","wallpaper":1}: it can show a photo). This plugin tells
+// hello once it runs (framedvi:hello,
+// {"version":"2.0.1","wallpaper":1}: it can show a photo). This plugin tells
 // it, at its first tick, again after each hello, and whenever they change:
-//   phone_wallpaper:settings {"lock_screen":true}: lock_screen in the
+//   framedvi:settings {"lock_screen":true}: lock_screen in the
 //     settings (off: the phone opens on its home, as it always did);
-//   phone_wallpaper:home {"home":"0x...","n":<homes logged>}: the phone's
+//   framedvi:home {"home":"0x...","n":<homes logged>}: the phone's
 //     home screen, as VISE's log gives it (on_log_line), whose reminders the
 //     script reads itself with VISE's checked reads;
 // and, after its hello, whenever the photo changes or lock_screen_photo is
-// turned on or off, what to show behind it (phone_wallpaper:lock_screen):
-//   {"photo":true,"key":"0x...","name":"phone_wallpaper_lock","width":w,
+// turned on or off, what to show behind it (framedvi:lock_screen):
+//   {"photo":true,"key":"0x...","name":"framedvi_lock","width":w,
 //    "height":h,"dim":0.30}: a picture of VISE's, cut to the lock screen's
 //    shape (kLockAspect), which its script draws over its whole screen, with
 //    black `dim` strong over it (the window's darkness bar; 0 to kMaxDim,
@@ -4202,11 +4296,11 @@ void apply_ready(Plugin& p)
 // a new photo takes its place (picture_rgba replaces it), while the lock
 // screen is away (the window opens on the Gallery). Its script draws its own
 // background under it, so a moment without the picture shows that.
-constexpr char kHelloEvent[] = "phone_wallpaper:hello";
-constexpr char kSettingsEvent[] = "phone_wallpaper:settings";
-constexpr char kHomeEvent[] = "phone_wallpaper:home";
-constexpr char kLockPhotoEvent[] = "phone_wallpaper:lock_screen";
-constexpr char kLockPicture[] = "phone_wallpaper_lock";
+constexpr char kHelloEvent[] = "framedvi:hello";
+constexpr char kSettingsEvent[] = "framedvi:settings";
+constexpr char kHomeEvent[] = "framedvi:home";
+constexpr char kLockPhotoEvent[] = "framedvi:lock_screen";
+constexpr char kLockPicture[] = "framedvi_lock";
 // How the log names the screens: "a photo on ...".
 const char* const kTargetPlaces[kTargets] = {"the home screen", "the lock screen", "both screens"};
 
@@ -4394,7 +4488,7 @@ void turn_lock_photo_on(Plugin& p)
 {
     p.settings.lock_photo = true;
     p.lock_photo_on.store(true);
-    const auto path = p.folder + L"\\PhoneWallpaper.ini";
+    const auto path = p.folder + L"\\FramedVI.ini";
     if (auto bytes = read_file(path, 64 * 1024)) {
         const std::string text = modsettings::set_lines(*bytes, {{"lock_screen_photo", "1"}});
         if (text != *bytes && !write_file(path, text))
@@ -5450,8 +5544,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (!host || !info || host->size < offsetof(vise_host_api_v1, unregister_tick) + sizeof(host->unregister_tick) ||
         host->abi_major != VISE_ABI_MAJOR || !host->register_tick || !host->unregister_tick)
         return VISE_ERR_ABI_MISMATCH;
-    static constexpr char name[] = "PhoneWallpaper";
-    static constexpr char author[] = "PhoneWallpaper";
+    static constexpr char name[] = "FramedVI";
+    static constexpr char author[] = "FramedVI";
     info->size = sizeof(*info);
     info->abi_major = VISE_ABI_MAJOR;
     info->abi_minor = 0;   // log and ticks only: there since 1.0
@@ -5459,6 +5553,15 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     info->version = {kVersion, std::char_traits<char>::length(kVersion)};
     info->author = {author, sizeof author - 1};
 
+    // (2.0.1) PhoneWallpaper.asi still beside it, as an update can leave it:
+    // this one stays off (no settings touched) until it is gone.
+    if (!old_plugin_beside().empty()) {
+        if (host->log) {
+            const std::string line = std::string("[FramedVI] ") + kOldPluginText;
+            host->log(host->ctx, VISE_LOG_ERROR, {line.data(), line.size()});
+        }
+        return VISE_ERR_UNAVAILABLE;
+    }
     if (g_plugin)
         return VISE_ERR_ALREADY_REGISTERED;
     auto* p = new (std::nothrow) Plugin();
@@ -5466,6 +5569,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         return VISE_ERR_OUT_OF_MEMORY;
     p->host = host;
     p->folder = mod_folder();
+    // (2.0.1) The settings of the mod's old folder, the first time.
+    const std::string carried = carry_over(old_mod_folder(), p->folder);
     p->settings = load_settings(p->folder);
     p->keys = std::make_shared<Keys>(p->settings.keys);
     settings_written(p->folder, p->settings_written);
@@ -5480,6 +5585,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                 host->query_capability(host->ctx, {log_read, sizeof log_read - 1}, &can_read_log) == VISE_OK &&
                 can_read_log != 0;
     g_plugin = p;
+    if (!carried.empty())
+        log(VISE_LOG_INFO, carried);
 
     // Never unloaded: the reading thread may outlive shutdown by a moment.
     HMODULE self = nullptr;
@@ -5672,7 +5779,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
         delete p;
 }
 
-#else // PHONE_WALLPAPER_TEST: a console test of the parts that need no game.
+#else // FRAMEDVI_TEST: a console test of the parts that need no game.
 
 #include <cstdlib>
 
@@ -6134,7 +6241,7 @@ void remove_folder(const std::wstring& folder)
 
 int wmain(int argc, wchar_t** argv)
 {
-    // --settings <folder>: reads (and brings up to date) <folder>\PhoneWallpaper.ini
+    // --settings <folder>: reads (and brings up to date) <folder>\FramedVI.ini
     // as the plugin does at start, and prints its keys; for a copy of a real file.
     if (argc == 3 && std::wstring(argv[1]) == L"--settings") {
         const Settings read = load_settings(argv[2]);
@@ -6143,7 +6250,7 @@ int wmain(int argc, wchar_t** argv)
     }
     wchar_t temp[MAX_PATH];
     GetTempPathW(MAX_PATH, temp);
-    const std::wstring folder = std::wstring(temp) + L"phone-wallpaper-test-" + std::to_wstring(GetCurrentProcessId());
+    const std::wstring folder = std::wstring(temp) + L"framedvi-test-" + std::to_wstring(GetCurrentProcessId());
     const std::wstring gallery = folder + L"\\storage";
     make_folders(gallery);
 
@@ -6342,7 +6449,7 @@ int wmain(int argc, wchar_t** argv)
               "its settings: the lock screen on or off");
     }
     const Settings settings = load_settings(folder);
-    const auto ini = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+    const auto ini = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
     check(ini && *ini == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
               ini->find("camera") == std::string::npos && ini->find("pictures") == std::string::npos &&
               ini->find(kTipsLine) != std::string::npos,
@@ -6350,7 +6457,7 @@ int wmain(int argc, wchar_t** argv)
     check(settings.gallery == gallery_folder() && std::abs(settings.aspect - 0.64) < 1e-9 &&
               settings.max_height == 1280 && settings.tips,
           "default settings");
-    write_file(folder + L"\\PhoneWallpaper.ini",
+    write_file(folder + L"\\FramedVI.ini",
                "camera=0\r\npictures=D:\\pics\\\r\naspect=0.5625\nmax_height=9999\ntips=0\n");
     const Settings custom = load_settings(folder);
     check(std::abs(custom.aspect - 0.5625) < 1e-9 && custom.max_height == 2048 && !custom.tips,
@@ -6366,7 +6473,7 @@ int wmain(int argc, wchar_t** argv)
     };
     check(custom.keys.gallery == 'P' && custom.keys.gallery_name == "P" && default_keys(custom),
           "gallery_key P and the window's keys Left Right Up Down U O F Space R unless set");
-    const auto upgraded = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+    const auto upgraded = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
     check(upgraded && upgraded->rfind("aspect=0.5625\n", 0) == 0 && upgraded->find("tips=0") != std::string::npos &&
               upgraded->find("camera") == std::string::npos && upgraded->find("pictures") == std::string::npos &&
               upgraded->find("\r\ngallery_key=P\r\n") != std::string::npos &&
@@ -6381,22 +6488,22 @@ int wmain(int argc, wchar_t** argv)
     for (const char* adjust : {"adjust=1\r\n", "adjust=0\r\n"}) {
         const std::string v130 = std::string(kDefaultSettings160) + "\r\n" + kGallerySettings130 + "gallery_key=P\r\n" +
                                  kAdjustSettings130 + adjust;
-        write_file(folder + L"\\PhoneWallpaper.ini", v130);
+        write_file(folder + L"\\FramedVI.ini", v130);
         const Settings from130 = load_settings(folder);
-        const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+        const auto text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
         check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
                   default_keys(from130),
               "a settings file of 1.3.0 is brought up to date (as a new one would be written)");
         const Settings again = load_settings(folder);
-        const auto text2 = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+        const auto text2 = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
         check(text2 && *text2 == *text && default_keys(again), "and stays so");
     }
     // What 1.4.0 wrote: its keys (4 6 8 2 7 9 5) become the ones of now.
     {
         const std::string v140 = std::string(kDefaultSettings160) + gallery140 + kEditorSettings140;
-        write_file(folder + L"\\PhoneWallpaper.ini", v140);
+        write_file(folder + L"\\FramedVI.ini", v140);
         const Settings from140 = load_settings(folder);
-        const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+        const auto text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
         check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
                   default_keys(from140),
               "a settings file of 1.4.0 gets this version's keys");
@@ -6404,9 +6511,9 @@ int wmain(int argc, wchar_t** argv)
         // gallery_key's comment of now and set_key.
         std::string mine = v140;
         mine.replace(mine.find("move_left_key=4"), std::strlen("move_left_key=4"), "move_left_key=Q");
-        write_file(folder + L"\\PhoneWallpaper.ini", mine);
+        write_file(folder + L"\\FramedVI.ini", mine);
         const Settings kept = load_settings(folder);
-        const auto kept_text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+        const auto kept_text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
         std::string want = mine;
         want.replace(0, std::strlen(kDefaultSettings160), kDefaultSettings);
         want.replace(want.find(kGalleryLine140), std::strlen(kGalleryLine140), kGalleryLine);
@@ -6419,9 +6526,9 @@ int wmain(int argc, wchar_t** argv)
     // What 1.4.1 to 1.5.2 wrote (J L I K, Ö, N): the keys and comments of now.
     {
         const std::string v141 = std::string(kDefaultSettings160) + gallery140 + kEditorSettings141;
-        write_file(folder + L"\\PhoneWallpaper.ini", v141);
+        write_file(folder + L"\\FramedVI.ini", v141);
         const Settings from141 = load_settings(folder);
-        const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+        const auto text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
         check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
                   default_keys(from141),
               "a settings file of 1.4.1 to 1.5.2 gets the arrows, F, Space and R, and no zoom keys, as a new one "
@@ -6484,9 +6591,9 @@ int wmain(int argc, wchar_t** argv)
     // their comments, and tips gets its comment of now; the rest stays.
     {
         const std::string v160 = std::string(kDefaultSettings160) + kGallerySettings + kEditorSettings;
-        write_file(folder + L"\\PhoneWallpaper.ini", v160);
+        write_file(folder + L"\\FramedVI.ini", v160);
         const Settings from160 = load_settings(folder);
-        const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+        const auto text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
         check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
                   default_keys(from160) && from160.tips,
               "a settings file of 1.6.0 loses camera and pictures and gets the tips comment of now");
@@ -6504,9 +6611,9 @@ int wmain(int argc, wchar_t** argv)
     {
         const std::string v170 = std::string(kDefaultSettings) + kGallerySettings + kEditorSettings;
         const std::string now = v170 + kLockSettings;
-        write_file(folder + L"\\PhoneWallpaper.ini", v170);
+        write_file(folder + L"\\FramedVI.ini", v170);
         const Settings from170 = load_settings(folder);
-        const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+        const auto text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
         check(text && *text == now && from170.lock_photo && from170.lock_screen && default_keys(from170),
               "a settings file of 1.7.0 gets lock_screen and lock_screen_photo at the end, as a new one has");
         check(now.find("cancel_key=R\r\n\r\n; lock_screen:") != std::string::npos &&
@@ -6539,18 +6646,18 @@ int wmain(int argc, wchar_t** argv)
         }
         {
             const std::string off = modsettings::set_lines(now, {{"lock_screen", "0"}});
-            write_file(folder + L"\\PhoneWallpaper.ini", off);
+            write_file(folder + L"\\FramedVI.ini", off);
             const Settings screen_off = load_settings(folder);
-            const auto off_text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+            const auto off_text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
             check(!screen_off.lock_screen && screen_off.lock_photo && off_text && *off_text == off,
                   "lock_screen=0: the lock screen off, and the file stays");
         }
         std::string again = *text;
         check(!upgrade_settings(again), "and needs no upgrade after that");
         const std::string off = modsettings::set_lines(now, {{"lock_screen_photo", "0"}});
-        write_file(folder + L"\\PhoneWallpaper.ini", off);
+        write_file(folder + L"\\FramedVI.ini", off);
         const Settings lock_off = load_settings(folder);
-        const auto off_text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+        const auto off_text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
         check(!lock_off.lock_photo && off_text && *off_text == off, "lock_screen_photo=0: off, and the file stays");
         std::string lf = v170;
         for (auto at = lf.find("\r\n"); at != std::string::npos; at = lf.find("\r\n", at))
@@ -6591,13 +6698,13 @@ int wmain(int argc, wchar_t** argv)
         }
     }
     // 1.3.0's file with its comment changed: the window's keys are added at the end.
-    write_file(folder + L"\\PhoneWallpaper.ini", "gallery_key=O\r\n; mine\r\nadjust=1\r\n");
+    write_file(folder + L"\\FramedVI.ini", "gallery_key=O\r\n; mine\r\nadjust=1\r\n");
     const Settings edited = load_settings(folder);
-    const auto edited_text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+    const auto edited_text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
     check(edited.keys.gallery == 'O' && edited_text &&
               edited_text->rfind(std::string("gallery_key=O\r\n; mine\r\nadjust=1\r\n") + kEditorSettings, 0) == 0,
           "an edited file keeps its lines and gets the window's keys at the end");
-    write_file(folder + L"\\PhoneWallpaper.ini",
+    write_file(folder + L"\\FramedVI.ini",
                "gallery_key=f11\r\nmove_left_key=Num4\r\nmove_right_key=pgdn\r\nfit_key=\r\nzoom_in_key=4\r\n"
                "cancel_key=f11\r\nzoom_out_key=Insert\r\n");
     const Settings keys = load_settings(folder);
@@ -6608,9 +6715,9 @@ int wmain(int argc, wchar_t** argv)
     check(keys.keys.editor[kZoomIn] == 0 && keys.keys.editor[kCancel] == 0 && keys.keys.editor[kZoomOut] == 0 &&
               keys.keys.editor[kUp] == VK_UP && keys.keys.editor[kSet] == VK_SPACE && keys.keys.labels[kSet] == "Space",
           "a key named twice (4 and Num4 too) is taken once; Insert not at all; set_key added (Space)");
-    write_file(folder + L"\\PhoneWallpaper.ini", "gallery_key=\r\n");
+    write_file(folder + L"\\FramedVI.ini", "gallery_key=\r\n");
     check(load_settings(folder).keys.gallery == 0, "an empty gallery_key is off");
-    write_file(folder + L"\\PhoneWallpaper.ini",
+    write_file(folder + L"\\FramedVI.ini",
                "gallery_key=Left\r\nmove_left_key=a\r\nmove_down_key=s\r\nzoom_in_key=down\r\nzoom_out_key=up\r\n");
     const Settings arrows = load_settings(folder);
     check(arrows.keys.gallery == 0 && arrows.keys.gallery_name.empty() && arrows.keys.editor[kLeft] == 'A' &&
@@ -6618,12 +6725,12 @@ int wmain(int argc, wchar_t** argv)
               arrows.keys.labels[kZoomIn] == "Down" && arrows.keys.editor[kUp] == VK_UP &&
               arrows.keys.editor[kZoomOut] == 0,
           "an arrow is no gallery_key (the Gallery's own); the window's keys can be any arrow, once");
-    write_file(folder + L"\\PhoneWallpaper.ini", "gallery_key=space\r\nset_key=P\r\nfit_key=Space\r\n");
+    write_file(folder + L"\\FramedVI.ini", "gallery_key=space\r\nset_key=P\r\nfit_key=Space\r\n");
     const Settings space = load_settings(folder);
     check(space.keys.gallery == 0 && space.keys.editor[kSet] == 'P' && space.keys.editor[kFit] == VK_SPACE &&
               space.keys.labels[kFit] == "Space",
           "Space is no gallery_key (the Gallery's A) but can be a window key");
-    write_file(folder + L"\\PhoneWallpaper.ini", "gallery_key=t\r\n");
+    write_file(folder + L"\\FramedVI.ini", "gallery_key=t\r\n");
     check(load_settings(folder).keys.gallery_name == "T", "a letter key is shown in capitals");
     check(key_code(L"p") == 'P' && key_code(L" 5 ") == '5' && key_code(L"End") == VK_END &&
               key_code(L"home") == VK_HOME && key_code(L"F24") == VK_F24 && key_code(L"F4") == VK_F4 &&
@@ -6656,11 +6763,11 @@ int wmain(int argc, wchar_t** argv)
                   key_name(L"j", 'J') == "J" && key_name(L"\u00F6", 0).empty(),
               "a key named by its character is shown in capitals");
         // A settings file saved as ANSI (Notepad): its line is read in that code page.
-        write_file(folder + L"\\PhoneWallpaper.ini", "gallery_key=P\r\nzoom_in_key=\xE4\r\ncancel_key=N\r\n");
+        write_file(folder + L"\\FramedVI.ini", "gallery_key=P\r\nzoom_in_key=\xE4\r\ncancel_key=N\r\n");
         const Settings ansi = load_settings(folder);
         check(ansi.keys.editor[kZoomIn] == key_code(L"\u00E4") && ansi.keys.labels[kZoomIn] == "\xC3\x84",
               "an ANSI settings file: a-umlaut read as such");
-        write_file(folder + L"\\PhoneWallpaper.ini", "gallery_key=P\r\nzoom_in_key=\xC3\xA4\r\ncancel_key=N\r\n");
+        write_file(folder + L"\\FramedVI.ini", "gallery_key=P\r\nzoom_in_key=\xC3\xA4\r\ncancel_key=N\r\n");
         const Settings utf = load_settings(folder);
         check(utf.keys.editor[kZoomIn] == key_code(L"\u00E4") && utf.keys.labels[kZoomIn] == "\xC3\x84",
               "a UTF-8 settings file: the same");
@@ -6693,9 +6800,10 @@ int wmain(int argc, wchar_t** argv)
                 keys_ok = keys_ok && (defaults[j] == 0 || !same_key(defaults[i], defaults[j]));
             keys_ok = keys_ok && defaults[i] != 0;
         }
-        check(info.name == "FramedVI" && info.version == kVersion && info.file == L"PhoneWallpaper.ini" &&
-                  info.live && keys_ok,
-              "modsettings.ini: FramedVI, live, its 10 keys in order with distinct defaults (none to zoom)");
+        check(info.name == "FramedVI" && info.version == kVersion && info.file == L"FramedVI.ini" &&
+                  info.link == "https://github.com/jazzuui/FramedVI" && info.live && keys_ok,
+              "modsettings.ini: FramedVI, its page, live, its 10 keys in order with distinct defaults "
+              "(none to zoom)");
         bool alone = !info.keys.empty() && !info.keys[0].alone;
         for (std::size_t i = 1; alone && i < info.keys.size(); ++i)
             alone = info.keys[i].alone && info.keys[i].refuse.empty();
@@ -6740,10 +6848,10 @@ int wmain(int argc, wchar_t** argv)
               "the keys for the log");
         // The settings file's time: looked at, and changed by a write.
         FILETIME before{}, after{};
-        write_file(folder + L"\\PhoneWallpaper.ini", page_wrote);
+        write_file(folder + L"\\FramedVI.ini", page_wrote);
         const bool got_before = settings_written(folder, before);
         Sleep(30);
-        write_file(folder + L"\\PhoneWallpaper.ini", page_wrote + "tips=0\r\n");
+        write_file(folder + L"\\FramedVI.ini", page_wrote + "tips=0\r\n");
         check(got_before && settings_written(folder, after) && CompareFileTime(&before, &after) != 0,
               "a write changes the settings file's time");
     }
@@ -6766,6 +6874,68 @@ int wmain(int argc, wchar_t** argv)
     SetEnvironmentVariableW(L"LARP_DATA_DIR", L"D:\\larp data\\");
     check(gallery_folder() == L"D:\\larp data\\7952987A\\storage", "LARP_DATA_DIR moves the gallery");
     SetEnvironmentVariableW(L"LARP_DATA_DIR", data_dir.empty() ? nullptr : data_dir.c_str());
+
+    // 4a. (2.0.1) The mod's folder and its old one; settings taken from that,
+    // once; the plugin under the old name beside this one.
+    {
+        const auto mods_dir = env(L"LARP_MODS_DIR");
+        SetEnvironmentVariableW(L"LARP_MODS_DIR", (folder + L"\\mods\\").c_str());
+        const std::wstring now_dir = mod_folder(), old_dir = old_mod_folder();
+        check(now_dir == folder + L"\\mods\\FramedVI" && old_dir == folder + L"\\mods\\PhoneWallpaper",
+              "LARP_MODS_DIR: <mods>\\FramedVI now, <mods>\\PhoneWallpaper up to 2.0.0");
+        check(carry_over(old_dir, now_dir).empty() && GetFileAttributesW(now_dir.c_str()) == INVALID_FILE_ATTRIBUTES,
+              "no old folder: nothing taken, no folder made");
+        make_folders(old_dir);
+        const std::string old_ini = std::string(kDefaultSettings160) + kGallerySettings + kEditorSettings +
+                                    kLockSettings;
+        const std::string old_state = "; PhoneWallpaper: the photo set last\r\ncurrent=GA812_1\r\n";
+        write_file(old_dir + L"\\PhoneWallpaper.ini",
+                   modsettings::set_lines(old_ini, {{"aspect", "0.5"}, {"gallery_key", "O"}, {"lock_screen", "0"}}));
+        write_file(old_dir + L"\\state.ini", old_state);
+        write_file(old_dir + L"\\modsettings.ini", "[mod]\r\nname=Phone Wallpaper\r\nfile=PhoneWallpaper.ini\r\n");
+        write_file(old_dir + L"\\README.txt", "readme");
+        const auto old_written = read_file(old_dir + L"\\PhoneWallpaper.ini", 64 * 1024);
+        const std::string said = carry_over(old_dir, now_dir);
+        check(read_file(now_dir + L"\\FramedVI.ini", 64 * 1024) == old_written &&
+                  read_file(now_dir + L"\\state.ini", 64 * 1024) == old_state &&
+                  !read_file(old_dir + L"\\modsettings.ini", 64 * 1024) &&
+                  read_file(old_dir + L"\\PhoneWallpaper.ini", 64 * 1024) == old_written &&
+                  read_file(old_dir + L"\\README.txt", 64) &&
+                  said.find("PhoneWallpaper.ini and state.ini; its modsettings.ini removed") != std::string::npos,
+              "the old folder's settings and state.ini copied, its modsettings.ini gone, the rest left");
+        const Settings taken = load_settings(now_dir);
+        const auto up = read_file(now_dir + L"\\FramedVI.ini", 64 * 1024);
+        check(std::abs(taken.aspect - 0.5) < 1e-9 && taken.keys.gallery == 'O' && !taken.lock_screen && up &&
+                  up->rfind(kHeaderLine, 0) == 0 && up->find("PhoneWallpaper") == std::string::npos &&
+                  up->find("\r\naspect=0.5\r\n") != std::string::npos,
+              "the settings taken are read, with the first line of now");
+        write_file(old_dir + L"\\PhoneWallpaper.ini", "aspect=0.7\r\n");
+        check(carry_over(old_dir, now_dir).empty() && read_file(now_dir + L"\\FramedVI.ini", 64 * 1024) == up,
+              "only once: with FramedVI.ini there, nothing is taken again");
+        SetEnvironmentVariableW(L"LARP_MODS_DIR", L"D:\\mods/");
+        check(mod_folder() == L"D:\\mods\\FramedVI" && old_mod_folder() == L"D:\\mods\\PhoneWallpaper",
+              "LARP_MODS_DIR's own slashes at the end dropped");
+        SetEnvironmentVariableW(L"LARP_MODS_DIR", mods_dir.empty() ? nullptr : mods_dir.c_str());
+
+        const std::wstring plugins = folder + L"\\plugins";
+        make_folders(plugins + L"\\.disabled");
+        write_file(plugins + L"\\.disabled\\PhoneWallpaper.asi", "off");
+        check(old_plugin_in(plugins, L"FramedVI.asi").empty(), "no PhoneWallpaper.asi beside it (one turned off is no matter)");
+        write_file(plugins + L"\\PhoneWallpaper.asi", "old");
+        check(old_plugin_in(plugins, L"FramedVI.asi") == plugins + L"\\PhoneWallpaper.asi" &&
+                  old_plugin_in(plugins, L"phonewallpaper.ASI").empty(),
+              "PhoneWallpaper.asi beside it: found (unless the plugin is that file)");
+        wchar_t exe[2048];
+        const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+        const std::wstring exe_path(exe, n < std::size(exe) ? n : 0);
+        const auto exe_slash = exe_path.find_last_of(L"\\/");
+        check(exe_slash != std::wstring::npos &&
+                  old_plugin_beside() == old_plugin_in(exe_path.substr(0, exe_slash), exe_path.substr(exe_slash + 1)),
+              "beside this code: the folder and name of the file it was loaded from");
+        check(std::strncmp(kDefaultSettings, kHeaderLine, std::strlen(kHeaderLine)) == 0 &&
+                  std::strncmp(kDefaultSettings160, kHeaderLine200, std::strlen(kHeaderLine200)) == 0,
+              "the settings' first line, now and up to 2.0.0");
+    }
 
     // 4b. The part shown: where the wallpaper window's keys move it.
     {

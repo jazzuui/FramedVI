@@ -1,10 +1,10 @@
-"""Draws the lock screen's picture (FramedVI 2.0.0): scripts/phone_wallpaper_lock_screen/atlas.png
+"""Draws the lock screen's picture (FramedVI 2.0.1): scripts/framedvi_lock_screen/atlas.png
 (1024 x 1024).
 
 Everything in it is drawn here (no game files): the lock screen's background (left, 512 x 896),
 128 px cells on the right for the weather icons and the lock screen's signs, and the clock's
 digits along the bottom (y 896..1024), drawn from Roboto Medium (Apache License 2.0; Dear ImGui
-ships it as misc/fonts/Roboto-Medium.ttf). phone_wallpaper_lock_screen.luau names the cells by number
+ships it as misc/fonts/Roboto-Medium.ttf). framedvi_lock_screen.luau names the cells by number
 (CELLS below, same order) and takes the digits' places from the line this prints (DIGITS).
 
     python -I -B src/tools/make_atlas.py --ttf <Roboto-Medium.ttf> [out.png] [preview.png]
@@ -342,7 +342,7 @@ def main():
         del args[i:i + 2]
     if ttf is None or not ttf.is_file():
         sys.exit("give --ttf <Roboto-Medium.ttf> (Dear ImGui's misc/fonts has it)")
-    out = Path(args[0]) if args else Path("scripts/phone_wallpaper_lock_screen/atlas.png")
+    out = Path(args[0]) if args else Path("scripts/framedvi_lock_screen/atlas.png")
     assert len(CELLS) <= 28, "the cells do not fit the block"
     atlas = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
     atlas.paste(background(), (0, 0))

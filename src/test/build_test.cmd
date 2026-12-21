@@ -1,7 +1,7 @@
 @echo off
 rem Builds the stand-in vise_core.dll and fake_host.exe, which drives
-rem PhoneWallpaper.asi the way VISE does. Then run, from this folder:
-rem   fake_host.exe ..\..\PhoneWallpaper.asi <photo.jpg, 960x536> <empty scratch folder>
+rem FramedVI.asi the way VISE does. Then run, from this folder:
+rem   fake_host.exe ..\FramedVI.asi <photo.jpg, 960x536> <empty scratch folder>
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"

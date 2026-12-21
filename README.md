@@ -14,15 +14,15 @@ A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1
 - The photo is cut to the phone screen's shape, never stretched, and a Darkness bar sets how dark it is. Your choice is set again the next time you play.
 - A wallpaper you pick in the phone's Settings app takes the photo's place.
 
-**[Download FramedVI 2.0.0](https://github.com/jazzuui/FramedVI/releases/latest)**
+**[Download FramedVI 2.0.1](https://github.com/jazzuui/FramedVI/releases/latest)**
 
-FramedVI was called Phone Wallpaper before 2.0.0. Its files keep that name (`PhoneWallpaper.asi`, `PhoneWallpaper.ini`), so an update needs nothing moved or renamed.
+FramedVI was called Phone Wallpaper before 2.0.0. From 2.0.1 its files have the new name too (`FramedVI.asi`, `FramedVI.ini`); coming from an earlier version, see [Installing](#installing).
 
 ## What you need
 
 - A legal copy of the game's files: GTA VI for Xbox, build 1.0.2.1.
-- VODKA, which plays the game on PC. 2.0.0 was tested with VODKA 0.8.1.
-- VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. 2.0.0 was tested in the game with VISE 0.9.1, and its lock screen needs VISE 0.9.1, the version it was made with. 1.7.0 was tested in the game with VISE 0.9.1. 1.6.0 was tested in the game with VISE 0.9.0 (a build with the pause-menu fixes of [letilav0/VISE#356](https://github.com/letilav0/VISE/pull/356), which this plugin doesn't use). 1.5.2 was tested with VISE 0.9.0 and 0.7.0 as they come from [VISE's releases](https://github.com/letilav0/VISE/releases).
+- VODKA, which plays the game on PC. 2.0.1 and 2.0.0 were tested with VODKA 0.8.1.
+- VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. 2.0.1 and 2.0.0 were tested in the game with VISE 0.9.1, and the lock screen needs VISE 0.9.1, the version it was made with. 1.7.0 was tested in the game with VISE 0.9.1. 1.6.0 was tested in the game with VISE 0.9.0 (a build with the pause-menu fixes of [letilav0/VISE#356](https://github.com/letilav0/VISE/pull/356), which this plugin doesn't use). 1.5.2 was tested with VISE 0.9.0 and 0.7.0 as they come from [VISE's releases](https://github.com/letilav0/VISE/releases).
 
 **No game files are shared in any of my mods**, and I don't support the use of illegally obtained game files.
 
@@ -32,23 +32,24 @@ FramedVI adds one file to VISE's `plugins` folder, and its lock screen (a script
 > FramedVI has only been tested with VODKA as the Americas Launcher installs and starts it. It hasn't been tested without the launcher.
 >
 > - It reads your camera photos from `%LOCALAPPDATA%\larp\data\7952987A\storage`, VODKA's usual data folder (or from under `LARP_DATA_DIR`, when that is set). A portable VODKA that keeps its `data` folder beside `vodka.exe` keeps the photos there, and the plugin won't find them.
-> - It keeps its settings in a `PhoneWallpaper` folder in VODKA's mods folder, which it makes itself. With the current launcher that is `%LOCALAPPDATA%\AmericasLauncher\sources\vodka\target\release\mods\PhoneWallpaper`, in the `mods` folder beside `plugins`. Older launcher builds, and VODKA started without the launcher, use `%LOCALAPPDATA%\larp\mods\PhoneWallpaper`.
-> - In `vise.log`, the line that starts `[PhoneWallpaper] v2.0.0 ready` names both folders.
+> - It keeps its settings in a `FramedVI` folder in VODKA's mods folder, which it makes itself. With the current launcher that is `%LOCALAPPDATA%\AmericasLauncher\sources\vodka\target\release\mods\FramedVI`, in the `mods` folder beside `plugins`. Older launcher builds, and VODKA started without the launcher, use `%LOCALAPPDATA%\larp\mods\FramedVI`.
+> - In `vise.log`, the line that starts `[FramedVI] v2.0.1 ready` names both folders.
 
 ## Installing
 
 1. Close the game.
-2. Download `FramedVI-2.0.0.zip` from the [latest release](https://github.com/jazzuui/FramedVI/releases/latest) and open it.
+2. Download `FramedVI-2.0.1.zip` from the [latest release](https://github.com/jazzuui/FramedVI/releases/latest) and open it.
 3. Copy the zip's `plugins` and `scripts` folders into the folder with `vodka.exe`. With the launcher, that folder is
 
    ```
    %LOCALAPPDATA%\AmericasLauncher\sources\vodka\target\release
    ```
 
-   (paste it into File Explorer's address bar). The folders join the ones already there: `PhoneWallpaper.asi` goes in `plugins`, and `phone_wallpaper_lock_screen.luau` with its `phone_wallpaper_lock_screen` folder in `scripts`. Coming from Phone Wallpaper, let it replace `PhoneWallpaper.asi`.
-4. Start the game.
+   (paste it into File Explorer's address bar). The folders join the ones already there: `FramedVI.asi` goes in `plugins`, and `framedvi_lock_screen.luau` with its `framedvi_lock_screen` folder in `scripts`.
+4. Coming from an earlier version (FramedVI 2.0.0, or Phone Wallpaper), delete its old files: `PhoneWallpaper.asi` from `plugins`, and 2.0.0's `phone_wallpaper_lock_screen.luau` with its `phone_wallpaper_lock_screen` folder from `scripts`. FramedVI stays off while `PhoneWallpaper.asi` is there, as both would answer the same keys.
+5. Start the game.
 
-At the first start the plugin makes its own folder, `PhoneWallpaper` in VODKA's mods folder (with the current launcher, the `mods` folder beside `plugins`), with its settings file. Coming from an earlier version, the settings file gets the lock screen's two settings (`lock_screen` and `lock_screen_photo`) at the first start and keeps the rest. From 1.6.0 and before it also loses the old Wallpaper tile's settings (`camera` and `pictures`), and from 1.4.1 to 1.5.2 it gets 1.6.0's keys; a key you changed stays yours.
+At the first start the plugin makes its own folder, `FramedVI` in VODKA's mods folder (with the current launcher, the `mods` folder beside `plugins`), with its settings file. Coming from an earlier version, it takes the settings and the photos you set from the old `PhoneWallpaper` folder there (`PhoneWallpaper.ini` becomes `FramedVI.ini`), and the old folder can be deleted after. From Phone Wallpaper, the settings file also gets the lock screen's two settings (`lock_screen` and `lock_screen_photo`) and keeps the rest. From 1.6.0 and before it also loses the old Wallpaper tile's settings (`camera` and `pictures`), and from 1.4.1 to 1.5.2 it gets 1.6.0's keys; a key you changed stays yours.
 
 ## Setting a photo from the Gallery
 
@@ -121,7 +122,7 @@ The game itself does nothing when Up is held: it takes the phone out on a short 
 
 The game's own Reminders box stays on the phone's home screen: the home screen's layout comes from the game's files, and the lock screen leaves it as it is.
 
-`lock_screen=0` in `PhoneWallpaper.ini` (or Lock screen Off on the Manage Mods page) turns the lock screen off: the phone opens on its home, as it always did, and holding Up does nothing, as in the game itself. A change counts as soon as the file is saved; no restart needed.
+`lock_screen=0` in `FramedVI.ini` (or Lock screen Off on the Manage Mods page) turns the lock screen off: the phone opens on its home, as it always did, and holding Up does nothing, as in the game itself. A change counts as soon as the file is saved; no restart needed.
 
 ## The game's own wallpapers
 
@@ -129,13 +130,13 @@ To go back to one of the game's own wallpapers, choose it in the phone's Setting
 
 ## Changing the keys
 
-Every key can be changed in `PhoneWallpaper.ini`, in the plugin's folder. A saved change works at once, without restarting the game. The controller's buttons can't be changed.
+Every key can be changed in `FramedVI.ini`, in the plugin's folder. A saved change works at once, without restarting the game. The controller's buttons can't be changed.
 
 With **Manage Mods** installed (a separate plugin), the pause menu has a Manage Mods page that lists FramedVI's keys and changes them in the game. Its Settings tab also turns the lock screen and the lock screen's photo on and off.
 
-## Settings (PhoneWallpaper.ini)
+## Settings (FramedVI.ini)
 
-The file is in the plugin's `PhoneWallpaper` folder in VODKA's mods folder (see [What you need](#what-you-need)). The keys, `lock_screen` and `lock_screen_photo` are read again whenever it is saved; the other settings when the game starts.
+The file is in the plugin's `FramedVI` folder in VODKA's mods folder (see [What you need](#what-you-need)). The keys, `lock_screen` and `lock_screen_photo` are read again whenever it is saved; the other settings when the game starts.
 
 | Setting | What it does |
 | --- | --- |
@@ -156,11 +157,11 @@ A key is a letter, a digit, Num0-Num9, F1-F4, F11-F24, Delete, Home, End, PageUp
 
 ## Files
 
-- `<VODKA>\plugins\PhoneWallpaper.asi`: the plugin. `<VODKA>` is the folder with `vodka.exe` and VISE's `vise_core.dll`.
-- `<VODKA>\scripts\phone_wallpaper_lock_screen.luau`: the lock screen, a VISE script.
-- `<VODKA>\scripts\phone_wallpaper_lock_screen\atlas.png`: the lock screen's picture.
-- In `PhoneWallpaper` under the mods folder VODKA is given (`LARP_MODS_DIR`, else `%LOCALAPPDATA%\larp\mods`), made at the first start; with the current launcher that is `<VODKA>\mods\PhoneWallpaper`:
-  - `PhoneWallpaper.ini`: the settings;
+- `<VODKA>\plugins\FramedVI.asi`: the plugin. `<VODKA>` is the folder with `vodka.exe` and VISE's `vise_core.dll`.
+- `<VODKA>\scripts\framedvi_lock_screen.luau`: the lock screen, a VISE script.
+- `<VODKA>\scripts\framedvi_lock_screen\atlas.png`: the lock screen's picture.
+- In `FramedVI` under the mods folder VODKA is given (`LARP_MODS_DIR`, else `%LOCALAPPDATA%\larp\mods`), made at the first start; with the current launcher that is `<VODKA>\mods\FramedVI`:
+  - `FramedVI.ini`: the settings;
   - `modsettings.ini`: how the Manage Mods page shows this mod and its keys;
   - `state.ini`: the last choice, the part of it shown, the darkness, and the phone's own wallpaper.
 
@@ -168,7 +169,7 @@ The plugin only reads your photos. It never changes or moves them.
 
 ## Removing it
 
-Delete `PhoneWallpaper.asi` from VODKA's `plugins` folder, and `phone_wallpaper_lock_screen.luau` and the `phone_wallpaper_lock_screen` folder from its `scripts` folder. If you like, also delete its `PhoneWallpaper` folder in VODKA's mods folder (with the current launcher, the `mods` folder beside `plugins`). The phone goes back to its own wallpaper, and opens without the lock screen, at the next start. Your photos stay in the game's gallery.
+Delete `FramedVI.asi` from VODKA's `plugins` folder, and `framedvi_lock_screen.luau` and the `framedvi_lock_screen` folder from its `scripts` folder. If you like, also delete its `FramedVI` folder in VODKA's mods folder (with the current launcher, the `mods` folder beside `plugins`). The phone goes back to its own wallpaper, and opens without the lock screen, at the next start. Your photos stay in the game's gallery.
 
 ## How it works
 
@@ -176,21 +177,27 @@ Delete `PhoneWallpaper.asi` from VODKA's `plugins` folder, and `phone_wallpaper_
 - The Gallery key reads the Gallery app's state from the game's memory, so it works only with GTA VI Xbox 1.0.2.1. The plugin checks the game's build and the code it calls at start, and turns the key off for any other build.
 - A wallpaper chosen in the phone's Settings app is seen through VISE's hooks for plugins and its phone state. The window is drawn with VISE's overlay and UI drawing tables.
 - While the window is open, the plugin answers two of `vodka.exe`'s calls itself, by pointing its imports at its own functions (in memory only): `GetForegroundWindow` answers that no window is in front, and `XInputGetState` that nothing is pressed. The rest of the time both go on as before.
-- The lock screen is a VISE script, `phone_wallpaper_lock_screen.luau`. It draws into a screen of its own that is put on the phone in place of the phone's screen, and given back when you unlock: the way [Phone Kit](https://github.com/dazacode/phone-kit) shows its apps, worked out by vise-trailer and Palmshift. VISE writes the phone's home screen to its log each time the phone builds it; the plugin finds that line and tells the script, which reads the reminders with VISE's checked reads (they can't crash the game). The plugin also tells it `lock_screen`, again whenever the file is saved, and hands it the lock screen's photo, through VISE's events.
+- The lock screen is a VISE script, `framedvi_lock_screen.luau`. It draws into a screen of its own that is put on the phone in place of the phone's screen, and given back when you unlock: the way [Phone Kit](https://github.com/dazacode/phone-kit) shows its apps, worked out by vise-trailer and Palmshift. VISE writes the phone's home screen to its log each time the phone builds it; the plugin finds that line and tells the script, which reads the reminders with VISE's checked reads (they can't crash the game). The plugin also tells it `lock_screen`, again whenever the file is saved, and hands it the lock screen's photo, through VISE's events.
 - The lock screen's picture (the background, the weather icons and signs, the clock's digits) is drawn by `src\tools\make_atlas.py`, not taken from the game.
-- The plugin writes to VISE's log, `<VODKA>\vise.log`, in lines starting `[PhoneWallpaper]`, and the lock screen in lines starting `[phone_wallpaper_lock_screen]`.
+- The plugin writes to VISE's log, `<VODKA>\vise.log`, in lines starting `[FramedVI]`, and the lock screen in lines starting `[framedvi_lock_screen]`.
 
 ## Building from source
 
 You need Visual Studio 2022 (or its Build Tools) with C++.
 
-- `src\build.cmd` builds `PhoneWallpaper.asi` and `phone_wallpaper_test.exe`, a console test of the parts that need no game. Given a picture and an output path, the test also draws the window into pictures.
+- `src\build.cmd` builds `FramedVI.asi` and `framedvi_test.exe`, a console test of the parts that need no game. Given a picture and an output path, the test also draws the window into pictures.
 - `src\test\build_test.cmd` builds `fake_host.exe` and a stand-in `vise_core.dll`, which drive the plugin the way VISE does. They are for this test only. The stand-in has the name of VISE's core because the plugin finds VISE by that name; it stays in `src\test` and never goes beside `vodka.exe`.
-- The lock screen's script, `scripts\phone_wallpaper_lock_screen.luau`, needs no building: VISE runs it as it is. `src\tools\make_atlas.py` draws its picture, `scripts\phone_wallpaper_lock_screen\atlas.png` (Python with Pillow, and the Roboto Medium font: `python -I -B src/tools/make_atlas.py --ttf <Roboto-Medium.ttf>`).
+- The lock screen's script, `scripts\framedvi_lock_screen.luau`, needs no building: VISE runs it as it is. `src\tools\make_atlas.py` draws its picture, `scripts\framedvi_lock_screen\atlas.png` (Python with Pillow, and the Roboto Medium font: `python -I -B src/tools/make_atlas.py --ttf <Roboto-Medium.ttf>`).
 
 `src\include` holds VISE's headers (`vise.h` and `vise\game_ui.hpp`, under VISE's license in `VISE-LICENSE.txt`) and `modsettings.hpp`, the small header the plugin uses to put its keys on the Manage Mods page.
 
 ## Changes
+
+**2.0.1**
+- The files have the mod's name now: `FramedVI.asi`, the lock screen's `framedvi_lock_screen.luau` with its `framedvi_lock_screen` folder, and the `FramedVI` folder in VODKA's mods folder, with `FramedVI.ini`. Coming from an earlier version, delete `PhoneWallpaper.asi`, and 2.0.0's `phone_wallpaper_lock_screen.luau` with its folder (see [Installing](#installing)).
+- At its first start the plugin takes the settings and the photos you set from the old `PhoneWallpaper` folder.
+- FramedVI stays off while `PhoneWallpaper.asi` is still in `plugins` (both would answer the same keys), and says so in `vise.log`.
+- `modsettings.ini`, which the Manage Mods page reads, links to FramedVI's GitHub page.
 
 **2.0.0**
 - The mod is called FramedVI now (it was Phone Wallpaper). Its files keep their names, so an update needs nothing moved or renamed.

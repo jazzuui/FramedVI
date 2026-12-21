@@ -473,6 +473,7 @@ struct ModInfo {
     std::string name;
     std::string version;
     std::string about;
+    std::string link;                // its page (link=, url= or github=): https://github.com/owner/repo
     std::wstring file;               // the settings file: beside modsettings.ini, or a full path
     bool live = true;                // the mod takes a changed key at once
     std::vector<KeyInfo> keys;
@@ -537,6 +538,8 @@ inline ModInfo read_mod_info(const std::string& bytes)
                 mod.version = utf8(value);
             else if (key == L"about")
                 mod.about = utf8(value);
+            else if (key == L"link" || key == L"url" || key == L"github")
+                mod.link = utf8(value);
             else if (key == L"file")
                 mod.file = value;
             else if (key == L"live")
