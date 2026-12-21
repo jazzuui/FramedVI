@@ -1,5 +1,9 @@
-// PhoneWallpaper.asi: phone wallpapers from your photos. A VISE native plugin
-// for GTA VI (1.0.2.1) running under VODKA.
+// PhoneWallpaper.asi, FramedVI's plugin: your photos on the phone's home and
+// lock screens. A VISE native plugin for GTA VI (1.0.2.1) running under VODKA.
+//
+// The mod is called FramedVI since 2.0.0 (Phone Wallpaper before). Its files
+// keep the old name: PhoneWallpaper.asi, PhoneWallpaper.ini and the
+// PhoneWallpaper folder, so an update moves nothing.
 //
 // Sets a photo of yours as the phone's wallpaper from the phone's Gallery
 // app: the wallpaper window (below) shows the part of it the phone will show.
@@ -36,6 +40,31 @@
 // (see "gallery"). The pictures the game comes with (Personal and the other
 // albums) are not offered: under VODKA they live on the graphics card only,
 // out of a plugin's reach.
+//
+// The lock screen (2.0.0; up to then Phone Lock Screen, a mod of its own):
+// taking the phone out shows a lock screen with the game's time, the weather
+// and the phone's reminders; Up again opens the phone. The mod's script draws
+// it (scripts\phone_wallpaper_lock_screen.luau, its pictures in the folder of
+// that name). This plugin gives the script what a script can't get by
+// itself: the phone's home screen, for the reminders (VISE's log says where
+// it is, see "the phone's own wallpaper"), and lock_screen from the settings,
+// which turns the lock screen off (see "the lock screen"). Manage Mods shows
+// the script as part of this mod (its name starts with the mod's).
+//
+// A photo on the lock screen (1.8.0): the window also offers the lock screen.
+// Tab (or a controller's Y, or a click on it) switches between the home
+// screen, the lock screen and both; the outline takes the shape of the screen
+// chosen. The plugin hands the script the photo, cut to the lock screen's
+// shape, as a picture of VISE's. state.ini keeps it and its part;
+// lock_screen_photo in the settings turns it off (the lock screen's own
+// background), as does Manage Mods.
+//
+// The darkness (1.8.0): a bar under each phone in the window sets how dark
+// its screen's photo is, 0 to 80 %: dragged with the mouse (or its wheel on
+// it), or LT (lighter) and RT (darker) on a controller. The home screen's
+// photo is darkened itself; the lock screen's script is told how strong to
+// draw its black over the lock screen's (30 % until set). state.ini keeps
+// both.
 //
 // Keys, mouse and controller: VODKA reads the keyboard and the mouse for the
 // game itself (it turns the arrows, WASD, IJKL, Enter, Space, Esc, Backspace,
@@ -117,7 +146,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr const char* kVersion = "1.7.0";
+constexpr const char* kVersion = "2.0.0";
 // phone_home_background_01, the phone's first stock wallpaper: "the phone's
 // own" when the one the game shows was never read.
 constexpr uint64_t kStockWallpaper = 0xC58E8A5D46542B25ull;
@@ -156,6 +185,27 @@ constexpr double kMaxZoom = 4.0;
 constexpr uint32_t kPreviewSide = 1024;
 constexpr double kPreviewPixels = 1024.0 * 1024.0;
 
+// The lock screen (1.8.0; see "the lock screen"). Its script draws on all of
+// the phone's 690 x 1206 screen, so its photo has that shape.
+constexpr double kLockAspect = 690.0 / 1206.0;
+// What the lock screen's script draws over the photo unless told otherwise
+// (black, this strong), so its clock and cards stay readable: the lock
+// screen's darkness until the window's bar sets another.
+constexpr float kLockDim = 0.30f;
+// The darkness the window's bars set (1.8.0): black over the photo, at most
+// this strong. The home screen's photo is darkened itself; the lock screen's
+// script is told how strong to draw its black over the lock screen's.
+constexpr double kMaxDim = 0.8;
+// The controller's triggers move the darkness this much a second, pressed
+// all the way; one notch of the mouse wheel on a bar, this much.
+constexpr double kDimSpeed = 0.35;
+constexpr double kWheelDim = 0.05;
+// The screens the window can set a photo on, in the order Tab goes through
+// them, as state.ini names them and as the window does.
+enum Target : int { kHomeScreen = 0, kLockScreen = 1, kBothScreens = 2, kTargets };
+const char* const kTargetNames[kTargets] = {"home", "lock", "both"};
+const char* const kTargetLabels[kTargets] = {"Home screen", "Lock screen", "Both"};
+
 // Why a picture is being read.
 enum Why : uint8_t { kRestore = 0, kGallery = 1 };
 
@@ -185,12 +235,14 @@ constexpr WORD kPadCancel = XINPUT_GAMEPAD_B;
 constexpr WORD kPadZoomOut = XINPUT_GAMEPAD_LEFT_SHOULDER;
 constexpr WORD kPadZoomIn = XINPUT_GAMEPAD_RIGHT_SHOULDER;
 constexpr WORD kPadOpen = XINPUT_GAMEPAD_RIGHT_THUMB;
+// Y switches the screen the photo goes to (1.8.0), as Tab does.
+constexpr WORD kPadScreen = XINPUT_GAMEPAD_Y;
 // What of a controller the window and the card use: while one of these is
 // down (or the right stick pushed) once the window closes, the game's input
 // stays held (the release hold).
 constexpr WORD kPadWindow = XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN | XINPUT_GAMEPAD_DPAD_LEFT |
                             XINPUT_GAMEPAD_DPAD_RIGHT | kPadFit | kPadSet | kPadCancel | kPadZoomOut | kPadZoomIn |
-                            kPadOpen;
+                            kPadOpen | kPadScreen;
 // VODKA asks XInput about its controllers at each poll, and about an empty
 // slot once a second: asked within this long (ms), it reads them that way.
 constexpr uint64_t kPadAskedMs = 3000;
@@ -385,6 +437,8 @@ struct Settings {
     double aspect = 0.64;         // width / height of the part shown
     uint32_t max_height = 1280;   // the tallest a wallpaper is kept
     bool tips = true;             // a tip naming the photo once it is set
+    bool lock_screen = true;      // the lock screen when the phone comes out (2.0.0; read again when it changes)
+    bool lock_photo = true;       // the lock screen's photo shows there (1.8.0; read again when it changes)
     Keys keys;
 };
 
@@ -445,6 +499,38 @@ const char kEditorSettings[] =
     "fit_key=F\r\n"
     "set_key=Space\r\n"
     "cancel_key=R\r\n";
+
+// The lock screen's settings, at the end: lock_screen (2.0.0, Phone Lock
+// Screen's own setting until then), then lock_screen_photo (1.8.0). Manage
+// Mods shows each as an On/Off switch (a 0 or 1 whose notes name no numbers);
+// their notes say nothing of when they are read (Manage Mods would take
+// "read again" for the whole file, whose other settings are read at game
+// start).
+#define PW_LOCK_SCREEN_COMMENT \
+    "; lock_screen: a lock screen when you take the phone out, with the game's time,\r\n" \
+    ";   the weather and the phone's reminders; Up again opens the phone. Off: the\r\n" \
+    ";   phone opens on its home, as it always did. A change counts as soon as the\r\n" \
+    ";   file is saved.\r\n"
+#define PW_LOCK_PHOTO_COMMENT \
+    "; lock_screen_photo: the wallpaper window offers the lock screen too (Tab or a\r\n" \
+    ";   controller's Y chooses the home screen, the lock screen or both), and the\r\n" \
+    ";   photo set for it shows there. Off: the lock screen's own background; the\r\n" \
+    ";   photo is kept for when it is on again. A change counts as soon as the file\r\n" \
+    ";   is saved.\r\n"
+const char kLockScreenComment[] = PW_LOCK_SCREEN_COMMENT;
+const char kLockPhotoComment[] = PW_LOCK_PHOTO_COMMENT;
+const char kLockSettings[] = "\r\n" PW_LOCK_SCREEN_COMMENT "lock_screen=1\r\n"
+                             "\r\n" PW_LOCK_PHOTO_COMMENT "lock_screen_photo=1\r\n";
+#undef PW_LOCK_SCREEN_COMMENT
+#undef PW_LOCK_PHOTO_COMMENT
+// lock_screen_photo's comment as 1.8.0 wrote it (Phone Lock Screen was a mod
+// of its own then), swapped for the one above.
+const char kLockPhotoComment180[] =
+    "; lock_screen_photo: with Phone Lock Screen, the wallpaper window offers the lock\r\n"
+    ";   screen too (Tab or a controller's Y chooses the home screen, the lock screen\r\n"
+    ";   or both), and the photo set for it shows there. Off: the lock screen's own\r\n"
+    ";   background; the photo is kept for when it is on again. A change counts as\r\n"
+    ";   soon as the file is saved.\r\n";
 
 // What 1.4.1 to 1.5.2 wrote (J L I K moved the part, Ö fitted it, N cancelled
 // and P set the photo), brought up to the above.
@@ -562,7 +648,7 @@ bool upgrade_settings(std::string& text)
     if (text.find("gallery_key") == std::string::npos) {
         if (!text.empty() && text.back() != '\n')
             text += "\r\n";
-        text += missing_lines(std::string(kGallerySettings) + kEditorSettings, text);
+        text += missing_lines(std::string(kGallerySettings) + kEditorSettings + kLockSettings, text);
         return true;
     }
     if (const auto at = text.find(kGallerySettings130); at != std::string::npos) {
@@ -653,6 +739,52 @@ bool upgrade_settings(std::string& text)
             text.insert(line - 1, text.find("\r\n") != std::string::npos ? "set_key=Space\r\n" : "set_key=Space\n");
         else
             text = modsettings::set_lines(text, {{"set_key", "Space"}});
+    }
+    // The lock screen's settings, in the file's own line ends (LF in a file
+    // with LF and no CR LF).
+    const bool lf = text.find("\r\n") == std::string::npos && text.find('\n') != std::string::npos;
+    const auto ends = [lf](std::string block) {
+        if (lf) {
+            for (std::size_t at = block.find("\r\n"); at != std::string::npos; at = block.find("\r\n", at))
+                block.erase(at, 1);
+        }
+        return block;
+    };
+    // lock_screen_photo's comment as 1.8.0 wrote it: the one of now.
+    if (const std::string old = ends(kLockPhotoComment180); text.find(old) != std::string::npos)
+        text.replace(text.find(old), old.size(), ends(kLockPhotoComment));
+    const Pairs now = parse_pairs(text);
+    const auto has = [&now](const wchar_t* key) {
+        return std::any_of(now.begin(), now.end(), [key](const auto& pair) { return pair.first == key; });
+    };
+    // Where a line starting with `start` begins (npos: none).
+    const auto line_at = [&text](const char* start) {
+        for (std::size_t at = text.find(start); at != std::string::npos; at = text.find(start, at + 1)) {
+            if (at == 0 || text[at - 1] == '\n')
+                return at;
+        }
+        return std::string::npos;
+    };
+    const auto append = [&](const std::string& block) {
+        if (!text.empty() && text.back() != '\n')
+            text += lf ? "\n" : "\r\n";
+        text += ends(block);
+    };
+    const std::string lock_screen = std::string(kLockScreenComment) + "lock_screen=1\r\n";
+    if (!has(L"lock_screen_photo")) {
+        // Older than 1.8.0: both at the end (lock_screen alone if it has it).
+        append(has(L"lock_screen") ? std::string("\r\n") + kLockPhotoComment + "lock_screen_photo=1\r\n"
+                                   : std::string(kLockSettings));
+    } else if (!has(L"lock_screen")) {
+        // 1.8.0's (lock_screen_photo at the end): lock_screen before it, a
+        // blank line between, as a new file has them.
+        std::size_t at = line_at("; lock_screen_photo:");
+        if (at == std::string::npos)
+            at = line_at("lock_screen_photo");
+        if (at != std::string::npos)
+            text.insert(at, ends(lock_screen + "\r\n"));
+        else
+            append("\r\n" + lock_screen);
     }
     return text != before;
 }
@@ -752,7 +884,7 @@ Settings load_settings(const std::wstring& folder)
                 write_file(path, *bytes);
             pairs = parse_pairs(*bytes);
         } else if (make_folders(folder)) {
-            write_file(path, std::string(kDefaultSettings) + kGallerySettings + kEditorSettings);
+            write_file(path, std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings);
         }
     }
     settings.gallery = gallery_folder();
@@ -763,6 +895,8 @@ Settings load_settings(const std::wstring& folder)
     if (height >= 64)
         settings.max_height = static_cast<uint32_t>(std::min<long>(height, kMaxSide));
     settings.tips = !is_off(lookup(pairs, L"tips", L"1"));
+    settings.lock_screen = !is_off(lookup(pairs, L"lock_screen", L"1"));
+    settings.lock_photo = !is_off(lookup(pairs, L"lock_screen_photo", L"1"));
     settings.keys = read_keys(pairs);
     return settings;
 }
@@ -787,16 +921,16 @@ std::string mod_info_text()
         "In the wallpaper window: sets the part in the outline as the phone's wallpaper.",
         "In the wallpaper window: closes it and keeps the wallpaper as it was (Esc does too)."};
     std::string text = std::string(
-                           "; What the pause menu's Manage Mods page (ManageMods.asi) shows of PhoneWallpaper.\r\n"
-                           "; PhoneWallpaper writes this file at start: a change here is not kept. The keys\r\n"
-                           "; themselves are in PhoneWallpaper.ini.\r\n"
+                           "; What the pause menu's Manage Mods page (ManageMods.asi) shows of FramedVI.\r\n"
+                           "; Its plugin, PhoneWallpaper.asi, writes this file at start: a change here is\r\n"
+                           "; not kept. The keys themselves are in PhoneWallpaper.ini.\r\n"
                            "[mod]\r\n"
-                           "name=Phone Wallpaper\r\n"
+                           "name=FramedVI\r\n"
                            "version=") +
                        kVersion +
                        "\r\n"
-                       "about=Your camera photos as the phone's wallpaper, set from the wallpaper window in the "
-                       "phone's Gallery.\r\n"
+                       "about=Your camera photos as the phone's wallpaper, set from its Gallery, and a lock "
+                       "screen with the game's time, the weather and the phone's reminders.\r\n"
                        "file=PhoneWallpaper.ini\r\n"
                        "live=1\r\n"
                        "\r\n"
@@ -861,6 +995,19 @@ struct State {
     double zoom = 1.0;
     double x = 0.0;
     double y = 0.0;
+    // The lock screen's photo (1.8.0; empty: its own background) and its part,
+    // as above with the lock screen's shape.
+    std::wstring lock;
+    uint64_t lock_stamp = 0;
+    double lock_zoom = 1.0;
+    double lock_x = 0.0;
+    double lock_y = 0.0;
+    int target = kHomeScreen;    // the screen the window set a photo on last
+    // The darkness (1.8.0), 0..kMaxDim: the home screen's photo is that much
+    // darker; the lock screen's script draws black that strong over the lock
+    // screen's.
+    double dim = 0.0;
+    double lock_dim = kLockDim;
 };
 
 double number(const std::wstring& text, double low, double high, double fallback)
@@ -882,6 +1029,18 @@ State load_state(const std::wstring& folder)
         state.zoom = number(lookup(pairs, L"zoom", L"1"), 1.0, kMaxZoom, 1.0);
         state.x = number(lookup(pairs, L"x", L"0"), -1.0, 1.0, 0.0);
         state.y = number(lookup(pairs, L"y", L"0"), -1.0, 1.0, 0.0);
+        state.lock = lookup(pairs, L"lock");
+        state.lock_stamp = _wcstoui64(lookup(pairs, L"lock_stamp", L"0").c_str(), nullptr, 10);
+        state.lock_zoom = number(lookup(pairs, L"lock_zoom", L"1"), 1.0, kMaxZoom, 1.0);
+        state.lock_x = number(lookup(pairs, L"lock_x", L"0"), -1.0, 1.0, 0.0);
+        state.lock_y = number(lookup(pairs, L"lock_y", L"0"), -1.0, 1.0, 0.0);
+        const std::string target = utf8(lower(lookup(pairs, L"target", L"home")));
+        for (int t = 0; t < kTargets; ++t) {
+            if (target == kTargetNames[t])
+                state.target = t;
+        }
+        state.dim = number(lookup(pairs, L"dim", L"0"), 0.0, kMaxDim, 0.0);
+        state.lock_dim = number(lookup(pairs, L"lock_dim", L"0.3"), 0.0, kMaxDim, kLockDim);
     }
     return state;
 }
@@ -906,6 +1065,21 @@ bool save_state(const std::wstring& folder, const State& state)
     char part[96];
     std::snprintf(part, sizeof part, "zoom=%.3f\r\nx=%.3f\r\ny=%.3f\r\n", state.zoom, state.x, state.y);
     text += part;
+    // The darkness (1.8.0), once the photo is darkened.
+    if (state.dim > 0.0) {
+        std::snprintf(part, sizeof part, "dim=%.2f\r\n", state.dim);
+        text += part;
+    }
+    // The lock screen's (1.8.0), once there is one.
+    if (!state.lock.empty()) {
+        text += "lock=" + utf8(state.lock) + "\r\n";
+        text += "lock_stamp=" + std::to_string(state.lock_stamp) + "\r\n";
+        std::snprintf(part, sizeof part, "lock_zoom=%.3f\r\nlock_x=%.3f\r\nlock_y=%.3f\r\nlock_dim=%.2f\r\n",
+                      state.lock_zoom, state.lock_x, state.lock_y, state.lock_dim);
+        text += part;
+    }
+    if (state.target != kHomeScreen && state.target > 0 && state.target < kTargets)
+        text += std::string("target=") + kTargetNames[state.target] + "\r\n";
     return write_file(folder + L"\\state.ini", text);
 }
 
@@ -1254,6 +1428,43 @@ void zoom_part(double width, double height, double aspect, PartState& s, double 
     zoom_part_at(width, height, aspect, s, factor, b.x + b.w / 2.0, b.y + b.h / 2.0);
 }
 
+// The part (with the shape `aspect`) that crop_part gives `box` for, as near
+// as it can: the inverse of crop_part.
+PartState part_of_box(double width, double height, double aspect, const Box& box)
+{
+    PartState s;
+    if (!(width >= 1.0 && height >= 1.0 && aspect > 0.0 && box.h >= 1.0))
+        return s;
+    // The largest part with that shape, as crop_part has it (not rounded),
+    // and the zooms crop_part rounds to the box's height and width: the
+    // middle of those, else (a box not of crop_part's making) its height's.
+    const double full_h = width / height > aspect ? height : width / aspect, full_w = full_h * aspect;
+    double low = full_h / (box.h + 0.5), high = box.h > 0.5 ? full_h / (box.h - 0.5) : kMaxZoom;
+    if (box.w >= 1.0) {
+        low = std::max(low, full_w / (box.w + 0.5));
+        high = std::min(high, box.w > 0.5 ? full_w / (box.w - 0.5) : kMaxZoom);
+    }
+    s.zoom = std::clamp(low < high ? (low + high) / 2.0 : full_h / box.h, 1.0, kMaxZoom);
+    if (s.zoom < 1.0005)
+        s.zoom = 1.0;
+    const Box sized = crop_part(width, height, aspect, s.zoom, 0.0, 0.0);
+    const double room_x = width - sized.w, room_y = height - sized.h;
+    s.x = room_x >= 1.0 ? std::clamp(2.0 * box.x / room_x - 1.0, -1.0, 1.0) : 0.0;
+    s.y = room_y >= 1.0 ? std::clamp(2.0 * box.y / room_y - 1.0, -1.0, 1.0) : 0.0;
+    return s;
+}
+
+// Both screens (1.8.0): the lock screen shows the middle of the home screen's
+// part, as tall and narrowed to its own shape.
+PartState lock_part_from_home(double width, double height, double home_aspect, const PartState& home)
+{
+    const Box h = crop_part(width, height, home_aspect, home.zoom, home.x, home.y);
+    Box l = h;
+    l.w = std::clamp(std::round(h.h * kLockAspect), 1.0, std::max(1.0, h.w));
+    l.x = h.x + std::round((h.w - l.w) / 2.0);
+    return part_of_box(width, height, kLockAspect, l);
+}
+
 // ------------------------------------------------------------ decoding ----
 
 struct Job {
@@ -1268,6 +1479,8 @@ struct Job {
     double x = 0.0;
     double y = 0.0;
     bool preview = false;         // the whole picture, small, for the wallpaper window
+    bool quiet = false;           // no tip or message once it is set (the lock screen's half of Both)
+    double dim = 0.0;             // darker by this (1.8.0, the home screen's; darken)
 };
 
 struct Decoded {
@@ -1276,6 +1489,8 @@ struct Decoded {
     bool chosen = false;
     uint8_t why = kRestore;
     std::string tip;
+    bool quiet = false;
+    double dim = 0.0;
     bool ok = false;
     std::string error;
     uint32_t source_width = 0;
@@ -1410,9 +1625,27 @@ void preview_size(UINT w, UINT h, UINT& out_w, UINT& out_h)
     }
 }
 
+// Darkens tight RGBA8 pixels by `dim` (0..1) as black that strong drawn over
+// them would (1.8.0, the darkness bar): each colour times 1 - dim, alpha kept.
+void darken(std::vector<uint8_t>& rgba, double dim)
+{
+    const double keep = 1.0 - std::clamp(dim, 0.0, 1.0);
+    if (!(keep < 1.0))
+        return;
+    uint8_t table[256];
+    for (int c = 0; c < 256; ++c)
+        table[c] = static_cast<uint8_t>(std::lround(c * keep));
+    for (std::size_t i = 0; i + 3 < rgba.size(); i += 4) {
+        rgba[i] = table[rgba[i]];
+        rgba[i + 1] = table[rgba[i + 1]];
+        rgba[i + 2] = table[rgba[i + 2]];
+    }
+}
+
 // Reads a picture and cuts the part shown out of it (crop_part), scaled to at
-// most `max_height` tall (and kMaxSide wide): tight RGBA8, opaque. A preview
-// job gets the whole picture instead, small (preview_size).
+// most `max_height` tall (and kMaxSide wide), darkened by the job's `dim`:
+// tight RGBA8, opaque. A preview job gets the whole picture instead, small
+// (preview_size), as it is.
 Decoded decode(IWICImagingFactory* factory, const Job& job)
 {
     Decoded out;
@@ -1421,6 +1654,8 @@ Decoded decode(IWICImagingFactory* factory, const Job& job)
     out.chosen = job.chosen;
     out.why = job.why;
     out.tip = job.tip;
+    out.quiet = job.quiet;
+    out.dim = job.preview ? 0.0 : std::clamp(job.dim, 0.0, kMaxDim);
     if (!factory) {
         out.error = "Windows Imaging Component is not available";
         return out;
@@ -1455,7 +1690,8 @@ Decoded decode(IWICImagingFactory* factory, const Job& job)
     const double scale = std::min({1.0, job.max_height / whole.h, kMaxSide / whole.w});
     const UINT out_w = std::max<UINT>(1u, static_cast<UINT>(std::lround(whole.w * scale)));
     const UINT out_h = std::max<UINT>(1u, static_cast<UINT>(std::lround(whole.h * scale)));
-    to_rgba(factory, clipper.Get(), static_cast<UINT>(part.w), static_cast<UINT>(part.h), out_w, out_h, out);
+    if (to_rgba(factory, clipper.Get(), static_cast<UINT>(part.w), static_cast<UINT>(part.h), out_w, out_h, out))
+        darken(out.rgba, out.dim);
     return out;
 }
 
@@ -1746,17 +1982,121 @@ struct EditorScreen {
     std::string name;                 // the photo's
     uint32_t width = 0;               // the photo's size; 0: not known yet
     uint32_t height = 0;
-    double aspect = 0.64;             // the phone screen's (width / height)
-    PartState part;
+    double aspect = 0.64;             // the home screen's (width / height)
+    PartState part;                   // with the shape of the screen chosen (both: the home screen's)
     std::string note;                 // where the photo is not shown: why
     std::vector<KeyHint> keys;
+    // The screens (1.8.0): a choice once the lock screen's script runs.
+    bool screens = false;
+    int target = kHomeScreen;         // the screen chosen (Target)
+    bool lock_off = false;            // lock_screen is off in the settings (2.0.0)
+    bool pad = false;                 // a controller's Y switches the screen (else Tab)
+    // The darkness (1.8.0), by screen (kHomeScreen, kLockScreen): a bar under
+    // each phone shown sets its screen's.
+    double dim[2] = {0.0, kLockDim};
+    int dim_hot = -1;                 // the bar under the cursor or being dragged (-1: none)
 };
 
 // Where the window's parts went.
 struct EditorLayout {
     float font = 0.0f;
     Box window, photo, frame, phone, screen, shown;
+    // Both screens: the lock screen's phone (the ones above are the home screen's).
+    Box phone2, screen2, shown2;
+    Box screens[kTargets];            // the screens' choices (1.8.0; none without a choice)
+    // The darkness bars (1.8.0), by screen: their tracks (none: not shown),
+    // and where a press takes each.
+    Box dims[2], dim_hits[2];
 };
+
+// The shape of the part for a screen: the lock screen's own, else the home
+// screen's (both: the home screen's; the lock screen shows its middle).
+double target_aspect(int target, double home_aspect)
+{
+    return target == kLockScreen ? kLockAspect : home_aspect;
+}
+
+// A padlock `h` tall, centred on cx, its top at y: the lock screen's mark on
+// the window's phone, as the lock screen has one over its clock.
+void draw_padlock(const Painter& paint, double cx, double y, double h, Rgba c)
+{
+    const double bw = h * 0.8, bh = h * 0.56;   // its body
+    const double by = y + h - bh;
+    const float t = static_cast<float>(std::max(1.5, h * 0.13));
+    // Its shackle: a rounded outline, its lower half under the body.
+    const double r = h * 0.25;
+    paint.outline({cx - r, y + t / 2.0, 2.0 * r, by - y + bh / 2.0}, c, static_cast<float>(r), t);
+    paint.fill({cx - bw / 2.0, by, bw, bh}, c, static_cast<float>(h * 0.1));
+}
+
+// What the lock screen's script draws over its photo, on the screen `s`:
+// black at `dim` over all of it (the darkness its bar sets; none at 0), a
+// shade from the top (40 % at the edge, none 440 of its 1080 units down) and
+// one at the bottom (none at 860, 40 % at the edge), for its clock and its
+// cards.
+void draw_lock_shades(const Painter& paint, const Box& s, double dim)
+{
+    if (dim > 0.0)
+        paint.fill(s, {0.0f, 0.0f, 0.0f, static_cast<float>(std::min(dim, kMaxDim))}, 0.0f);
+    const auto shade = [&](double from, double to, float a_from, float a_to, int strips) {
+        for (int i = 0; i < strips; ++i) {
+            const double y0 = std::round(from + (to - from) * i / strips);
+            const double y1 = std::round(from + (to - from) * (i + 1) / strips);
+            const float a = a_from + (a_to - a_from) * (static_cast<float>(i) + 0.5f) / strips;
+            if (y1 > y0 && a > 0.0f)
+                paint.fill({s.x, y0, s.w, y1 - y0}, {0.0f, 0.0f, 0.0f, a}, 0.0f);
+        }
+    };
+    shade(s.y, s.y + s.h * 440.0 / 1080.0, 0.40f, 0.0f, 24);
+    shade(s.y + s.h * 860.0 / 1080.0, s.y + s.h, 0.0f, 0.40f, 12);
+}
+
+// Whether the window shows a darkness bar for `screen` (kHomeScreen,
+// kLockScreen) with `target` chosen: the one under each phone shown.
+bool dim_shown(int target, int screen)
+{
+    return target == kBothScreens || target == screen;
+}
+
+// The darkness `dim` as the bar says it: a whole percent.
+std::string dim_text(double dim)
+{
+    char text[16];
+    std::snprintf(text, sizeof text, "%d%%", static_cast<int>(std::lround(std::clamp(dim, 0.0, 1.0) * 100.0)));
+    return text;
+}
+
+// A darkness bar (1.8.0) in the row x, y (w x h) under a phone: "Darkness",
+// a track with a knob at `dim` (0 at its left end, kMaxDim at its right) and
+// the darkness in percent. `hot`: under the cursor or being dragged (a bigger
+// knob). Returns the track; `hit`: where a press takes the bar.
+Box draw_dim_bar(const Painter& paint, double x, double y, double w, double h, double dim, float f, float text_size,
+                 bool hot, Box& hit)
+{
+    float lw = 0.0f, lh = 0.0f, mw = 0.0f, mh = 0.0f;
+    paint.measure("Darkness", text_size, VISE_TEXT_WEIGHT_REGULAR, lw, lh);
+    paint.measure(dim_text(kMaxDim), text_size, VISE_TEXT_WEIGHT_BOLD, mw, mh);   // the widest it says
+    const double gap = f * 0.5, knob = f * 0.5, cy = y + h / 2.0;
+    const double tx = x + lw + gap + knob;
+    const double tw = std::max<double>(f * 2.0, w - lw - mw - 2.0 * gap - 2.0 * knob);
+    const double th = std::max(3.0, f * 0.26);
+    const Box track{tx, cy - th / 2.0, tw, th};
+    const double at = std::clamp(dim / kMaxDim, 0.0, 1.0);
+    paint.text(x, cy - lh / 2.0, "Darkness", text_size, VISE_TEXT_WEIGHT_REGULAR, {1.0f, 1.0f, 1.0f, 0.65f});
+    paint.fill(track, {1.0f, 1.0f, 1.0f, 0.22f}, static_cast<float>(th / 2.0));
+    if (tw * at >= 1.0)
+        paint.fill({tx, track.y, tw * at, th}, {1.0f, 1.0f, 1.0f, 0.85f}, static_cast<float>(th / 2.0));
+    const double r = hot ? knob * 1.25 : knob;
+    const Box k{tx + tw * at - r, cy - r, 2.0 * r, 2.0 * r};
+    paint.fill(k, {1.0f, 1.0f, 1.0f, 1.0f}, static_cast<float>(r));
+    paint.outline(k, {0.0f, 0.0f, 0.0f, 0.45f}, static_cast<float>(r), std::max(1.0f, f * 0.07f));
+    const std::string said = dim_text(dim);
+    float vw = 0.0f, vh = 0.0f;
+    paint.measure(said, text_size, VISE_TEXT_WEIGHT_BOLD, vw, vh);
+    paint.text(x + w - vw, cy - vh / 2.0, said, text_size, VISE_TEXT_WEIGHT_BOLD, {1.0f, 1.0f, 1.0f, 0.9f});
+    hit = {tx - knob * 1.5, y, tw + knob * 3.0, h};
+    return track;
+}
 
 EditorLayout draw_editor(const Painter& paint, float W, float H, const EditorScreen& s)
 {
@@ -1769,24 +2109,39 @@ EditorLayout draw_editor(const Painter& paint, float W, float H, const EditorScr
     const bool known = s.width > 0 && s.height > 0;
     // Before its size is known: a camera photo's shape.
     const double pic_w = known ? s.width : 1920.0, pic_h = known ? s.height : 1080.0;
-    const double aspect = s.aspect > 0.0 ? s.aspect : 0.64;
+    const double home_aspect = s.aspect > 0.0 ? s.aspect : 0.64;
+    const int target = s.screens ? std::clamp(s.target, 0, kTargets - 1) : kHomeScreen;
+    const double aspect = target_aspect(target, home_aspect);   // the outline's
+    const bool both = target == kBothScreens;
 
-    // The photo: at most about half the screen each way.
     const double pad = f * 1.3, gap = f * 2.0;
     const double title_h = f * 1.6, sub_h = f * 1.35, row_gap = f * 0.9, keys_gap = f * 1.2;
-    const double box_w = W * 0.52, box_h = H * 0.5;
-    const double scale = std::min(box_w / pic_w, box_h / pic_h);
-    const double pw = pic_w * scale, ph = pic_h * scale;
-    // The phone beside it, its screen almost as tall as the photo's room.
-    const double bezel = f * 0.55, bezel_v = f * 1.3;
-    const double sh = box_h * 0.94, sw = sh * aspect;
-    const double phone_w = sw + 2.0 * bezel, phone_h = sh + 2.0 * bezel_v;
-    const double row_h = std::max(ph, phone_h);
-    const double row_w = pw + gap + phone_w;
-
-    // The key list's entries, each as wide as its key caps and its label.
     const float cap_h = f * 1.45f, cap_pad = f * 0.45f, cap_gap = f * 0.3f, label_gap = f * 0.55f,
                 entry_gap = f * 1.7f, line_h = f * 2.0f;
+    // The phones: their screens as tall as the photo's room, one phone per
+    // screen the photo goes to (each in its screen's shape), the screen's
+    // name under it when there is a choice of screens, and under that its
+    // darkness bar (1.8.0).
+    const double box_h = H * 0.5;
+    const double bezel = f * 0.55, bezel_v = f * 1.3;
+    const double sh = box_h * 0.94, sw = sh * aspect, sw2 = both ? sh * kLockAspect : 0.0;
+    const double phone_w = sw + 2.0 * bezel, phone_w2 = both ? sw2 + 2.0 * bezel : 0.0;
+    const double phones_gap = both ? f * 1.2 : 0.0;
+    const double phones_w = phone_w + phones_gap + phone_w2;
+    const double phone_h = sh + 2.0 * bezel_v;
+    const double caption_h = s.screens ? f * 1.6 : 0.0;
+    const double bar_h = f * 1.7;
+    const double under_h = caption_h + bar_h;   // under a phone
+    // The photo: at most about half the screen each way, with room for the
+    // phones beside it.
+    const double room_w = W * 0.92 - 2.0 * pad;
+    const double box_w = std::max(W * 0.2, std::min(W * 0.52, room_w - gap - phones_w));
+    const double scale = std::min(box_w / pic_w, box_h / pic_h);
+    const double pw = pic_w * scale, ph = pic_h * scale;
+    const double row_h = std::max(ph, phone_h + under_h);
+    const double row_w = pw + gap + phones_w;
+
+    // The key list's entries, each as wide as its key caps and its label.
     std::vector<double> entry_w(s.keys.size(), 0.0);
     double one_line = 0.0;
     for (std::size_t i = 0; i < s.keys.size(); ++i) {
@@ -1803,17 +2158,48 @@ EditorLayout draw_editor(const Painter& paint, float W, float H, const EditorScr
         one_line += (i ? entry_gap : 0.0) + w;
     }
 
-    // The window: as wide as the photo and the phone, or as the key list on
-    // one line and the title row, when the screen has room.
+    // The screens' row (1.8.0): the key that switches, then a pill for each
+    // screen, as wide as its name in bold.
+    const std::string switch_key = s.pad ? "Y" : "Tab";
+    float switch_tw = 0.0f, switch_th = 0.0f;
+    double switch_w = 0.0, screens_w = 0.0;
+    double pill_w[kTargets] = {};
+    const double pill_pad = f * 0.8, pill_gap = f * 0.4;
+    if (s.screens) {
+        paint.measure(switch_key, f, VISE_TEXT_WEIGHT_BOLD, switch_tw, switch_th);
+        switch_w = cap_width(switch_key, s.pad, switch_tw, cap_h, cap_pad);
+        screens_w = switch_w + label_gap;
+        for (int t = 0; t < kTargets; ++t) {
+            float tw = 0.0f, th = 0.0f;
+            paint.measure(kTargetLabels[t], f, VISE_TEXT_WEIGHT_BOLD, tw, th);
+            pill_w[t] = tw + 2.0 * pill_pad;
+            screens_w += (t ? pill_gap : 0.0) + pill_w[t];
+        }
+    }
+    const double screens_h = s.screens ? cap_h + row_gap : 0.0;
+
+    // The window: as wide as the photo and the phones, or as the key list on
+    // one line, the title row and the screens' row, when the screen has room.
     const float title_size = f * 1.25f, text_size = f * 0.9f;
-    const char* const subtitle = "The part inside the outline becomes the phone's wallpaper.";
+    std::string subtitle = "The part inside the outline becomes the phone's wallpaper.";
+    if (s.screens) {
+        if (target == kLockScreen)
+            subtitle = "The part inside the outline becomes the lock screen's wallpaper.";
+        else if (both)
+            subtitle = "The part inside the outline becomes the home screen's wallpaper; the lock screen shows the "
+                       "part between the dashed lines.";
+        else
+            subtitle = "The part inside the outline becomes the home screen's wallpaper.";
+        if (target != kHomeScreen && s.lock_off)
+            subtitle += " The lock screen is off in FramedVI's settings.";
+    }
     float title_w = 0.0f, name_w = 0.0f, sub_w = 0.0f, ignored_h = 0.0f;
     paint.measure("Wallpaper", title_size, VISE_TEXT_WEIGHT_BOLD, title_w, ignored_h);
     if (!s.name.empty())
         paint.measure(s.name, text_size, VISE_TEXT_WEIGHT_REGULAR, name_w, ignored_h);
     paint.measure(subtitle, text_size, VISE_TEXT_WEIGHT_REGULAR, sub_w, ignored_h);
-    const double wanted = std::max<double>({one_line, sub_w, title_w + gap + name_w});
-    const double content_w = std::max(row_w, std::min(wanted, W * 0.92 - 2.0 * pad));
+    const double wanted = std::max<double>({one_line, sub_w, title_w + gap + name_w, screens_w});
+    const double content_w = std::max(row_w, std::min(wanted, room_w));
 
     // The key list's lines: onto the next one when one is full.
     std::vector<double> entry_x(s.keys.size(), 0.0), entry_y(s.keys.size(), 0.0);
@@ -1832,7 +2218,8 @@ EditorLayout draw_editor(const Painter& paint, float W, float H, const EditorScr
     const double keys_h = lines ? (lines - 1) * line_h + cap_h : 0.0;
 
     const double win_w = content_w + 2.0 * pad;
-    const double win_h = pad + title_h + sub_h + row_gap + row_h + (lines ? keys_gap + keys_h : 0.0) + pad;
+    const double win_h =
+        pad + title_h + sub_h + row_gap + screens_h + row_h + (lines ? keys_gap + keys_h : 0.0) + pad;
     L.window = {std::max(0.0, (W - win_w) / 2.0), std::max(0.0, (H - win_h) / 2.0), win_w, win_h};
     const Box& win = L.window;
     const float round_win = f * 0.8f;
@@ -1847,12 +2234,44 @@ EditorLayout draw_editor(const Painter& paint, float W, float H, const EditorScr
                    VISE_TEXT_WEIGHT_REGULAR, {1.0f, 1.0f, 1.0f, 0.6f});
     paint.text(left, top + title_h, subtitle, text_size, VISE_TEXT_WEIGHT_REGULAR, {1.0f, 1.0f, 1.0f, 0.72f});
 
-    // The photo and the phone, side by side in the middle.
-    const double row_top = top + title_h + sub_h + row_gap;
+    // The screens: the key that switches them, then the screens, the one
+    // chosen lit.
+    double row_top = top + title_h + sub_h + row_gap;
+    if (s.screens) {
+        double x = left;
+        draw_cap(paint, switch_key, s.pad, x, row_top, switch_w, cap_h, f, 1.0f, switch_tw, switch_th);
+        x += switch_w + label_gap;
+        for (int t = 0; t < kTargets; ++t) {
+            const Box pill{x, row_top, pill_w[t], cap_h};
+            L.screens[t] = pill;
+            const bool on = t == target;
+            const float round = static_cast<float>(cap_h / 2.0);
+            if (on) {
+                paint.fill(pill, {1.0f, 1.0f, 1.0f, 0.92f}, round);
+            } else {
+                paint.fill(pill, {1.0f, 1.0f, 1.0f, 0.07f}, round);
+                paint.outline(pill, {1.0f, 1.0f, 1.0f, 0.3f}, round, std::max(1.0f, f * 0.07f));
+            }
+            const int32_t weight = on ? VISE_TEXT_WEIGHT_BOLD : VISE_TEXT_WEIGHT_REGULAR;
+            float tw = 0.0f, th = 0.0f;
+            paint.measure(kTargetLabels[t], f, weight, tw, th);
+            paint.text(pill.x + (pill.w - tw) / 2.0, pill.y + (cap_h - th) / 2.0, kTargetLabels[t], f, weight,
+                       on ? Rgba{0.04f, 0.04f, 0.06f, 1.0f} : Rgba{1.0f, 1.0f, 1.0f, 0.85f});
+            x += pill_w[t] + pill_gap;
+        }
+        row_top += screens_h;
+    }
+
+    // The photo and the phones, side by side in the middle.
     const double row_left = left + (content_w - row_w) / 2.0;
+    const double phones_top = row_top + (row_h - (phone_h + under_h)) / 2.0;
     L.photo = {row_left, row_top + (row_h - ph) / 2.0, pw, ph};
-    L.phone = {row_left + pw + gap, row_top + (row_h - phone_h) / 2.0, phone_w, phone_h};
+    L.phone = {row_left + pw + gap, phones_top, phone_w, phone_h};
     L.screen = {L.phone.x + bezel, L.phone.y + bezel_v, sw, sh};
+    if (both) {
+        L.phone2 = {L.phone.x + phone_w + phones_gap, phones_top, phone_w2, phone_h};
+        L.screen2 = {L.phone2.x + bezel, L.phone2.y + bezel_v, sw2, sh};
+    }
     const Box& photo = L.photo;
 
     // The photo, and on it the part kept: the rest dimmed, the part outlined.
@@ -1907,22 +2326,63 @@ EditorLayout draw_editor(const Painter& paint, float W, float H, const EditorScr
         }
         const double kx = sw / part.w, ky = sh / part.h;
         L.shown = {L.screen.x - part.x * kx, L.screen.y - part.y * ky, s.width * kx, s.height * ky};
+        if (both) {
+            // The lock screen's part: its sides, dashed, inside the outline.
+            const PartState lp_state = lock_part_from_home(s.width, s.height, home_aspect, s.part);
+            const Box lp = crop_part(s.width, s.height, kLockAspect, lp_state.zoom, lp_state.x, lp_state.y);
+            if (paint.line) {
+                const Rgba dash{1.0f, 1.0f, 1.0f, 0.9f};
+                const float dt = std::max(1.5f, t * 0.75f);
+                const double on = std::max(3.0, f * 0.45), off = std::max(2.0, f * 0.3);
+                for (const double side : {lp.x, lp.x + lp.w}) {
+                    const double x = photo.x + side * k;
+                    for (double y = photo.y + lp.y * k; y < photo.y + (lp.y + lp.h) * k; y += on + off)
+                        paint.line(x, y, x, std::min(y + on, photo.y + (lp.y + lp.h) * k), dash, dt);
+                }
+            }
+            const double kx2 = sw2 / lp.w, ky2 = sh / lp.h;
+            L.shown2 = {L.screen2.x - lp.x * kx2, L.screen2.y - lp.y * ky2, s.width * kx2, s.height * ky2};
+        }
     }
 
-    // The phone, showing the part.
-    const float round_phone = static_cast<float>(phone_w * 0.13);
-    paint.fill(L.phone, {0.02f, 0.02f, 0.025f, 1.0f}, round_phone);
-    paint.outline(L.phone, {1.0f, 1.0f, 1.0f, 0.25f}, round_phone, std::max(1.0f, f * 0.08f));
-    paint.fill({L.phone.x + phone_w * 0.39, L.phone.y + bezel_v * 0.38, phone_w * 0.22, f * 0.24},
-               {1.0f, 1.0f, 1.0f, 0.14f}, f * 0.12f);
-    bool on_phone = false;
-    if (has_photo && paint.clip && paint.unclip) {
-        paint.clip(L.screen);
-        on_phone = paint.photo(L.shown);
-        paint.unclip();
-    }
-    if (!on_phone)
-        paint.fill(L.screen, {0.13f, 0.13f, 0.16f, 1.0f}, 0.0f);
+    // A phone, showing its part as dark as its screen's bar says: the lock
+    // screen's with the lock screen's shades over the photo and a padlock;
+    // the screen's name under it when there is a choice, then its bar.
+    const auto phone = [&](const Box& body, const Box& screen, const Box& shown, bool lock, const char* name) {
+        const int which = lock ? kLockScreen : kHomeScreen;
+        const double dim = std::clamp(s.dim[which], 0.0, kMaxDim);
+        const float round_phone = static_cast<float>(body.w * 0.13);
+        paint.fill(body, {0.02f, 0.02f, 0.025f, 1.0f}, round_phone);
+        paint.outline(body, {1.0f, 1.0f, 1.0f, 0.25f}, round_phone, std::max(1.0f, f * 0.08f));
+        paint.fill({body.x + body.w * 0.39, body.y + bezel_v * 0.38, body.w * 0.22, f * 0.24},
+                   {1.0f, 1.0f, 1.0f, 0.14f}, f * 0.12f);
+        bool on_phone = false;
+        if (has_photo && known && paint.clip && paint.unclip) {
+            paint.clip(screen);
+            on_phone = paint.photo(shown);
+            paint.unclip();
+        }
+        if (!on_phone)
+            paint.fill(screen, {0.13f, 0.13f, 0.16f, 1.0f}, 0.0f);
+        else if (lock)
+            draw_lock_shades(paint, screen, dim);
+        else if (dim > 0.0)
+            paint.fill(screen, {0.0f, 0.0f, 0.0f, static_cast<float>(dim)}, 0.0f);
+        if (lock)
+            draw_padlock(paint, screen.x + screen.w / 2.0, screen.y + screen.h * 0.04,
+                         std::max(f * 0.8, screen.h * 0.03), {1.0f, 1.0f, 1.0f, 0.9f});
+        if (s.screens) {
+            float tw = 0.0f, th = 0.0f;
+            paint.measure(name, text_size, VISE_TEXT_WEIGHT_REGULAR, tw, th);
+            paint.text(body.x + (body.w - tw) / 2.0, body.y + body.h + (caption_h - th) / 2.0, name, text_size,
+                       VISE_TEXT_WEIGHT_REGULAR, {1.0f, 1.0f, 1.0f, 0.65f});
+        }
+        L.dims[which] = draw_dim_bar(paint, body.x, body.y + body.h + caption_h, body.w, bar_h, dim, f, text_size,
+                                     s.dim_hot == which, L.dim_hits[which]);
+    };
+    phone(L.phone, L.screen, L.shown, target == kLockScreen, kTargetLabels[target == kLockScreen]);
+    if (both)
+        phone(L.phone2, L.screen2, L.shown2, true, kTargetLabels[kLockScreen]);
 
     // The keys.
     const double keys_top = row_top + row_h + keys_gap;
@@ -1981,6 +2441,7 @@ std::vector<KeyHint> editor_hints(const Keys& keys_now, uint32_t width, uint32_t
     if (pad) {
         hints.push_back({{"RS", "D-pad"}, "Move", room_x || room_y, true});
         hints.push_back({{"LB", "RB"}, zoom, true, true});
+        hints.push_back({{"LT", "RT"}, "Darkness", true, true});   // 1.8.0: the bars
         hints.push_back({{"X"}, "Fit", true, true});
         hints.push_back({{"A"}, "Set as wallpaper", true, true});
         hints.push_back({{"B"}, "Cancel", true, true});
@@ -2024,7 +2485,8 @@ bool contains(const Box& b, double x, double y)
 }
 
 // The picture's pixel under the point x, y of the window drawn as `L`: on the
-// photo, or on the phone's screen (which shows the part). False: neither.
+// photo, or on a phone's screen (which shows the part, or with both screens
+// the lock screen's middle of it). False: none.
 bool photo_point(const EditorLayout& L, double width, double height, double aspect, const PartState& s, double x,
                  double y, double& px, double& py)
 {
@@ -2041,7 +2503,45 @@ bool photo_point(const EditorLayout& L, double width, double height, double aspe
         py = part.y + (y - L.screen.y) * part.h / L.screen.h;
         return true;
     }
+    if (contains(L.screen2, x, y)) {
+        // Both screens: the lock screen's phone shows the middle of the part.
+        const PartState lock = lock_part_from_home(width, height, aspect, s);
+        const Box part = crop_part(width, height, kLockAspect, lock.zoom, lock.x, lock.y);
+        px = part.x + (x - L.screen2.x) * part.w / L.screen2.w;
+        py = part.y + (y - L.screen2.y) * part.h / L.screen2.h;
+        return true;
+    }
     return false;
+}
+
+// The darkness at x on the bar of `screen` (kHomeScreen, kLockScreen) in the
+// window drawn as `L` (1.8.0): 0 at its track's left end, kMaxDim at its
+// right, to the whole percent. False: that bar isn't shown.
+bool dim_at(const EditorLayout& L, int screen, double x, double& dim)
+{
+    const Box& t = L.dims[screen];
+    if (!(t.w > 0.0))
+        return false;
+    dim = std::round(std::clamp((x - t.x) / t.w, 0.0, 1.0) * kMaxDim * 100.0) / 100.0;
+    return true;
+}
+
+// The darkness bar a press at x, y takes in the window drawn as `L` (1.8.0):
+// its screen, or -1.
+int dim_bar_at(const EditorLayout& L, double x, double y)
+{
+    for (const int s : {kHomeScreen, kLockScreen}) {
+        if (L.dims[s].w > 0.0 && contains(L.dim_hits[s], x, y))
+            return s;
+    }
+    return -1;
+}
+
+// One notch of the mouse wheel on a darkness bar (`notches`: up more, down
+// less), to the whole percent.
+double dim_by_wheel(double dim, double notches)
+{
+    return std::clamp(std::round((dim + notches * kWheelDim) * 100.0) / 100.0, 0.0, kMaxDim);
 }
 
 // Moves the part as a drag of dx, dy (the overlay's pixels) in the window
@@ -2431,8 +2931,17 @@ struct PadRead {
     bool any = false;            // a controller is there
     WORD buttons = 0;
     double x = 0.0, y = 0.0;     // the right stick past its dead zone, -1..1 (y: up)
+    double lt = 0.0, rt = 0.0;   // the triggers past their dead zone, 0..1 (1.8.0: the darkness)
     bool held = false;           // one of the window's buttons down, or the right stick pushed
 };
+
+// A trigger past XInput's dead zone, scaled to 0..1 from there.
+double trigger_past(BYTE value)
+{
+    return value <= XINPUT_GAMEPAD_TRIGGER_THRESHOLD
+               ? 0.0
+               : (value - XINPUT_GAMEPAD_TRIGGER_THRESHOLD) / (255.0 - XINPUT_GAMEPAD_TRIGGER_THRESHOLD);
+}
 
 // A stick past `dead`, scaled to 0..1 from there (round: a diagonal is no
 // faster).
@@ -2469,8 +2978,11 @@ PadRead read_pads()
             pad.x = x;
             pad.y = y;
         }
-        // The left stick and the triggers don't work the window: one resting
-        // a little pushed must not hold the game at every close.
+        pad.lt = std::max(pad.lt, trigger_past(g.bLeftTrigger));
+        pad.rt = std::max(pad.rt, trigger_past(g.bRightTrigger));
+        // The left stick doesn't work the window, and the triggers (the
+        // darkness) don't keep the game held once it closes: one resting a
+        // little pushed (a pedal) must not hold the game at every close.
         if ((g.wButtons & kPadWindow) || x != 0.0 || y != 0.0)
             pad.held = true;
     }
@@ -2484,6 +2996,8 @@ struct PadFrames {
     WORD ignore = 0;            // down from before: they move nothing until let go
     bool stick_ignore = false;  // the right stick pushed from before: it moves nothing until back
     bool stick_pushed = false;  // the right stick well pushed at the last read
+    bool trigger_ignore[2] = {};   // LT, RT pressed from before: nothing until let go (1.8.0)
+    bool trigger_pushed[2] = {};   // LT, RT well pressed at the last read
 };
 
 // One frame's read of the controllers (`pad`, from read_pads), for the card
@@ -2491,10 +3005,11 @@ struct PadFrames {
 // and what may move the part (returned). Unless `fresh` (read at the frame
 // right before, and the window not just opened), what is down is taken as
 // held from before: no press, and it moves nothing until let go (the right
-// stick: until back at rest), so a D-pad held to go through the photos, or
-// the B that closed VISE's menu, does nothing in the window. While `blocked`
-// (VISE's menu has the controller) nothing at all. `used`: a press, or the
-// right stick gone well past rest (the controller's buttons shown).
+// stick and the triggers: until back at rest), so a D-pad held to go through
+// the photos, the B that closed VISE's menu, or a pedal resting pressed, does
+// nothing in the window. While `blocked` (VISE's menu has the controller)
+// nothing at all. `used`: a press, or the right stick or a trigger gone well
+// past rest (the controller's buttons shown).
 PadRead pad_frame(PadFrames& f, PadRead pad, bool fresh, bool blocked, WORD& pressed, bool& used)
 {
     fresh = fresh && !f.blocked;
@@ -2503,9 +3018,12 @@ PadRead pad_frame(PadFrames& f, PadRead pad, bool fresh, bool blocked, WORD& pre
     f.was = pad.buttons;
     f.blocked = blocked;
     const bool stick = pad.x != 0.0 || pad.y != 0.0;
+    double* const triggers[2] = {&pad.lt, &pad.rt};
     if (!fresh) {
         f.ignore = pad.buttons;
         f.stick_ignore = stick;
+        for (int i = 0; i < 2; ++i)
+            f.trigger_ignore[i] = *triggers[i] > 0.0;
     }
     f.ignore = static_cast<WORD>(f.ignore & pad.buttons);
     if (!stick)
@@ -2513,11 +3031,22 @@ PadRead pad_frame(PadFrames& f, PadRead pad, bool fresh, bool blocked, WORD& pre
     const bool pushed = std::hypot(pad.x, pad.y) > 0.4;
     used = !blocked && (pressed != 0 || (pushed && !f.stick_pushed && !f.stick_ignore));
     f.stick_pushed = pushed;
+    for (int i = 0; i < 2; ++i) {
+        if (!(*triggers[i] > 0.0))
+            f.trigger_ignore[i] = false;
+        const bool down = *triggers[i] > 0.4;
+        used = used || (!blocked && down && !f.trigger_pushed[i] && !f.trigger_ignore[i]);
+        f.trigger_pushed[i] = down;
+    }
     if (blocked)
         return PadRead{};
     pad.buttons = static_cast<WORD>(pad.buttons & ~f.ignore);
     if (f.stick_ignore)
         pad.x = pad.y = 0.0;
+    for (int i = 0; i < 2; ++i) {
+        if (f.trigger_ignore[i])
+            *triggers[i] = 0.0;
+    }
     return pad;
 }
 
@@ -2528,6 +3057,66 @@ void kbm_used()
 }
 
 } // namespace
+
+// ------------------------------------------------------------- JSON ----
+// (1.8.0) What the lock screen's script says: tolerant of spaces, no more.
+
+// Where the value of "key" starts in a JSON object's text (npos: no such key).
+std::size_t json_value_at(const std::string& json, const char* key)
+{
+    const auto space = [&](std::size_t i) {
+        while (i < json.size() && (json[i] == ' ' || json[i] == '\t' || json[i] == '\r' || json[i] == '\n'))
+            ++i;
+        return i;
+    };
+    const std::string quoted = std::string("\"") + key + "\"";
+    for (auto at = json.find(quoted); at != std::string::npos; at = json.find(quoted, at + 1)) {
+        const std::size_t i = space(at + quoted.size());
+        if (i < json.size() && json[i] == ':')
+            return space(i + 1);
+    }
+    return std::string::npos;
+}
+
+std::optional<bool> json_bool(const std::string& json, const char* key)
+{
+    const auto at = json_value_at(json, key);
+    if (at == std::string::npos)
+        return std::nullopt;
+    if (json.compare(at, 4, "true") == 0)
+        return true;
+    if (json.compare(at, 5, "false") == 0)
+        return false;
+    return std::nullopt;
+}
+
+std::optional<double> json_double(const std::string& json, const char* key)
+{
+    const auto at = json_value_at(json, key);
+    if (at == std::string::npos || at >= json.size())
+        return std::nullopt;
+    const char* start = json.c_str() + at;
+    char* end = nullptr;
+    const double value = std::strtod(start, &end);
+    if (end == start || !std::isfinite(value))
+        return std::nullopt;
+    return value;
+}
+
+// A string value without escapes (else none).
+std::optional<std::string> json_string(const std::string& json, const char* key)
+{
+    const auto at = json_value_at(json, key);
+    if (at == std::string::npos || at >= json.size() || json[at] != '"')
+        return std::nullopt;
+    const auto end = json.find('"', at + 1);
+    if (end == std::string::npos)
+        return std::nullopt;
+    std::string text = json.substr(at + 1, end - at - 1);
+    if (text.find('\\') != std::string::npos)
+        return std::nullopt;
+    return text;
+}
 
 #ifndef PHONE_WALLPAPER_TEST
 
@@ -2766,7 +3355,9 @@ struct Editor {
     std::string name;                 // the photo's, as the window says it
     uint32_t width = 0;               // the photo's size (0: not known yet)
     uint32_t height = 0;
-    PartState part;
+    PartState part;                   // with the shape of `target` (target_aspect)
+    int target = kHomeScreen;         // the screen it goes to (1.8.0; the home screen until the lock screen's script runs)
+    double dim[2] = {0.0, kLockDim};  // the darkness its bars set (1.8.0): the home screen's, the lock screen's
     std::string note;                 // why there is no photo to show
     // The photo, small, for the overlay thread to hand to VISE once.
     std::vector<uint8_t> pixels;
@@ -2777,6 +3368,10 @@ struct Editor {
 
 // The keys the window moves the part with, polled on the overlay thread.
 enum HeldKey : int { kHeldLeft = 0, kHeldRight, kHeldUp, kHeldDown, kHeldOut, kHeldIn, kHeldKeys };
+
+// The mouse dragging a darkness bar (1.8.0): this plus its screen
+// (kHomeScreen, kLockScreen), as Plugin::drag.
+constexpr int kDragDim = 3;
 
 // --------------------------------------------- the phone's Settings app ----
 // (1.5.1) The wallpaper chosen in the phone's Settings app is the phone's own.
@@ -3032,7 +3627,7 @@ struct Plugin {
     // The mouse in the window, the overlay thread's own.
     EditorLayout layout;                  // where the window's parts were drawn last
     bool button_down = true;              // the button at the last frame (a press needs a let-go first)
-    int drag = 0;                         // 0: none; 1: on the photo; 2: on the phone
+    int drag = 0;                         // 0: none; 1: on the photo; 2: on the phone; kDragDim + screen: a darkness bar
     double mouse_x = 0.0, mouse_y = 0.0;  // the cursor at the last frame, in the overlay's pixels
     bool mouse_seen = false;              // the cursor was known at the last frame
     bool was_drawn = false;               // the window was drawn at the last frame
@@ -3043,6 +3638,38 @@ struct Plugin {
     PadFrames pad_frames;                 // what that read left (pad_frame())
     bool held_fresh = false;              // the window just opened: keys down then move nothing until let go
     bool key_ignore[kHeldKeys] = {};      // such keys
+
+    // The lock screen (1.8.0, 2.0.0; see "the lock screen").
+    bool have_events = false;             // VISE's events: the lock screen's script can be told
+    vise_handle_t hello_handle{};
+    std::atomic<bool> lock_here{false};   // its script said it can show a photo (the window offers it)
+    std::atomic<int> lock_off{0};         // lock_screen in the settings: 1 off, 0 on (for the overlay thread)
+    std::atomic<int> hellos{0};           // its script's hellos, for the tick to answer
+    std::atomic<bool> resend{false};      // a hello: the settings and the home to its script again
+    bool settings_dirty = true;           // lock_screen to its script at the next tick
+    bool home_dirty = false;              // the phone's home to its script at the next tick
+    bool home_told = false;               // its script was told the home once (the log says so once)
+    uint64_t homes = 0;                   // homes VISE logged in this run
+    std::mutex hello_mutex;
+    std::string hello_version;            // under hello_mutex: its version, as its last hello said
+    bool hello_can = false;               // under hello_mutex: that hello said it can show a photo
+    std::string lock_told;                // the tick's: what the log said of it last
+    std::atomic<bool> lock_photo_on{true};   // lock_screen_photo, for the overlay thread
+    Worker lock_worker;                   // reads the lock screen's photo
+    uint64_t lock_serial = 0;             // the job whose picture is wanted
+    std::optional<Decoded> lock_ready;
+    double lock_next_apply = 0.0;
+    uint32_t lock_tries = 0;
+    std::wstring lock_tried;              // the photo of state.lock looked for in this run (restore)
+    uint64_t lock_key = 0;                // our picture on the lock screen (0: none yet)
+    uint32_t lock_w = 0;
+    uint32_t lock_h = 0;
+    std::wstring lock_shown;              // the photo in it
+    bool lock_dirty = false;              // its script is told again at the next tick
+    bool lock_pending = false;            // a photo for it is being read: it is told once it is
+    double lock_pending_since = 0.0;
+    std::atomic<int> key_screen{0};       // Tab (or Y) in the window: the next screen
+    std::atomic<int> key_screen_back{0};  // Shift+Tab: the one before
 };
 
 Plugin* g_plugin = nullptr;
@@ -3061,9 +3688,10 @@ std::shared_ptr<const Keys> keys_now(const Plugin& p)
     return std::atomic_load(&p.keys);
 }
 
-// Every half second: the keys read again when PhoneWallpaper.ini was written
-// since (the pause menu's Manage Mods page changes them while the game
-// runs). The other settings wait for the next start.
+// Every half second: the keys, lock_screen and lock_screen_photo read again
+// when PhoneWallpaper.ini was written since (the pause menu's Manage Mods
+// page changes them while the game runs). The other settings wait for the
+// next start.
 void watch_settings(Plugin& p)
 {
     if (p.clock < p.next_settings)
@@ -3076,7 +3704,26 @@ void watch_settings(Plugin& p)
     if (!bytes)
         return;   // being written: the next look
     p.settings_written = written;
-    std::shared_ptr<const Keys> fresh = std::make_shared<Keys>(read_keys(parse_pairs(*bytes)));
+    const Pairs pairs = parse_pairs(*bytes);
+    // The lock screen on or off (2.0.0): its script told at the next tick.
+    const bool lock_screen = !is_off(lookup(pairs, L"lock_screen", L"1"));
+    if (lock_screen != p.settings.lock_screen) {
+        p.settings.lock_screen = lock_screen;
+        p.lock_off.store(lock_screen ? 0 : 1);
+        p.settings_dirty = true;
+        log(VISE_LOG_INFO, std::string("lock_screen read again from PhoneWallpaper.ini: ") +
+                               (lock_screen ? "on" : "off"));
+    }
+    // The lock screen's photo on or off (1.8.0): told at the next tick.
+    const bool lock_photo = !is_off(lookup(pairs, L"lock_screen_photo", L"1"));
+    if (lock_photo != p.settings.lock_photo) {
+        p.settings.lock_photo = lock_photo;
+        p.lock_photo_on.store(lock_photo);
+        p.lock_dirty = true;
+        log(VISE_LOG_INFO, std::string("lock_screen_photo read again from PhoneWallpaper.ini: ") +
+                               (lock_photo ? "on" : "off"));
+    }
+    std::shared_ptr<const Keys> fresh = std::make_shared<Keys>(read_keys(pairs));
     const std::string now = keys_text(*fresh);
     if (now == keys_text(*keys_now(p)))
         return;
@@ -3168,6 +3815,7 @@ void queue(Plugin& p, const Picture& picture, uint8_t why, std::string tip_text 
     job.zoom = p.state.zoom;
     job.x = p.state.x;
     job.y = p.state.y;
+    job.dim = p.state.dim;
     p.current = picture;
     drop_ready(p);
     p.apply_tries = 0;
@@ -3228,11 +3876,14 @@ void VISE_CALL on_log_line(void* user, uint64_t, vise_log_level_t, vise_str_view
         value = (value << 4) | static_cast<uint64_t>(digit);
     }
     if (digits > 0) {
-        // A new home: the phone opened, nothing on it focused yet.
+        // A new home: the phone opened, nothing on it focused yet. The lock
+        // screen's script is told (2.0.0).
         auto& p = *static_cast<Plugin*>(user);
         p.home = value;
         p.home_at = p.clock;
         p.last_tile = 0;
+        ++p.homes;
+        p.home_dirty = true;
     }
 }
 
@@ -3514,8 +4165,8 @@ void apply_ready(Plugin& p)
     p.ready_slot = -1;
     {
         char line[512];
-        std::snprintf(line, sizeof line, "wallpaper: '%s' (%ux%u from %ux%u)%s", name.c_str(),
-                      d.width, d.height, d.source_width, d.source_height,
+        std::snprintf(line, sizeof line, "wallpaper: '%s' (%ux%u from %ux%u%s)%s", name.c_str(), d.width, d.height,
+                      d.source_width, d.source_height, d.dim > 0.0 ? (", darkness " + dim_text(d.dim)).c_str() : "",
                       d.chosen ? "" : ", set again from the last run");
         log(VISE_LOG_INFO, line);
     }
@@ -3526,16 +4177,311 @@ void apply_ready(Plugin& p)
     p.ready.reset();
 }
 
+// ------------------------------------------------------ the lock screen ----
+// (2.0.0) The mod's script, scripts\phone_wallpaper_lock_screen.luau, shows a
+// lock screen when the player takes the phone out, drawn over all of the
+// phone's screen (up to 2.0.0 that was Phone Lock Screen, a mod of its own,
+// with a plugin of its own for what this plugin now sends). The script says
+// hello once it runs (phone_wallpaper:hello,
+// {"version":"2.0.0","wallpaper":1}: it can show a photo). This plugin tells
+// it, at its first tick, again after each hello, and whenever they change:
+//   phone_wallpaper:settings {"lock_screen":true}: lock_screen in the
+//     settings (off: the phone opens on its home, as it always did);
+//   phone_wallpaper:home {"home":"0x...","n":<homes logged>}: the phone's
+//     home screen, as VISE's log gives it (on_log_line), whose reminders the
+//     script reads itself with VISE's checked reads;
+// and, after its hello, whenever the photo changes or lock_screen_photo is
+// turned on or off, what to show behind it (phone_wallpaper:lock_screen):
+//   {"photo":true,"key":"0x...","name":"phone_wallpaper_lock","width":w,
+//    "height":h,"dim":0.30}: a picture of VISE's, cut to the lock screen's
+//    shape (kLockAspect), which its script draws over its whole screen, with
+//    black `dim` strong over it (the window's darkness bar; 0 to kMaxDim,
+//    kLockDim until set) and its shades;
+//   {"photo":false}: its own background.
+// The picture is one of VISE's (16 for everyone), always under the same name:
+// a new photo takes its place (picture_rgba replaces it), while the lock
+// screen is away (the window opens on the Gallery). Its script draws its own
+// background under it, so a moment without the picture shows that.
+constexpr char kHelloEvent[] = "phone_wallpaper:hello";
+constexpr char kSettingsEvent[] = "phone_wallpaper:settings";
+constexpr char kHomeEvent[] = "phone_wallpaper:home";
+constexpr char kLockPhotoEvent[] = "phone_wallpaper:lock_screen";
+constexpr char kLockPicture[] = "phone_wallpaper_lock";
+// How the log names the screens: "a photo on ...".
+const char* const kTargetPlaces[kTargets] = {"the home screen", "the lock screen", "both screens"};
+
+vise_str_view_t str_view(const char* text)
+{
+    return {text, std::strlen(text)};
+}
+
+// The lock screen's script is there (VISE's script thread): the tick answers.
+void VISE_CALL on_lock_hello(void* user, vise_str_view_t, vise_str_view_t payload)
+{
+    auto* p = static_cast<Plugin*>(user);
+    if (!p)
+        return;
+    const std::string json = payload.data && payload.len ? std::string(payload.data, payload.len) : std::string();
+    const auto can = json_double(json, "wallpaper");
+    {
+        std::lock_guard<std::mutex> lock(p->hello_mutex);
+        p->hello_version = json_string(json, "version").value_or("");
+        p->hello_can = can && *can >= 1.0;
+    }
+    p->hellos.fetch_add(1);
+    p->resend.store(true);
+}
+
+// lock_screen to the lock screen's script.
+void send_settings(Plugin& p)
+{
+    p.settings_dirty = false;
+    if (!p.have_events)
+        return;
+    const std::string payload = std::string("{\"lock_screen\":") + (p.settings.lock_screen ? "true" : "false") + "}";
+    const auto status = p.host->emit_event(p.host->ctx, str_view(kSettingsEvent), {payload.data(), payload.size()},
+                                           VISE_EVENT_EMIT_DEFERRED);
+    if (status != VISE_OK)
+        log(VISE_LOG_WARN, std::string("the lock screen's script was not told lock_screen: ") + status_name(status));
+}
+
+// The phone's home to the lock screen's script, for its reminders.
+void send_home(Plugin& p)
+{
+    p.home_dirty = false;
+    if (!p.have_events || !p.home)
+        return;
+    char payload[96];
+    std::snprintf(payload, sizeof payload, "{\"home\":\"0x%016llX\",\"n\":%llu}", static_cast<unsigned long long>(p.home),
+                  static_cast<unsigned long long>(p.homes));
+    const auto status = p.host->emit_event(p.host->ctx, str_view(kHomeEvent), {payload, std::strlen(payload)},
+                                           VISE_EVENT_EMIT_DEFERRED);
+    if (status != VISE_OK) {
+        log(VISE_LOG_WARN, std::string("the lock screen's script was not told where the phone's home is: ") +
+                               status_name(status));
+    } else if (!p.home_told) {
+        p.home_told = true;
+        log(VISE_LOG_INFO, "the lock screen's script was told where the phone's home is (for its reminders)");
+    }
+}
+
+// Tells the lock screen's script what to show: our picture, or its own
+// background (none yet, or lock_screen_photo off).
+void send_lock(Plugin& p)
+{
+    if (!p.have_events)
+        return;
+    const bool photo = p.lock_key && p.settings.lock_photo;
+    std::string payload = "{\"photo\":false}";
+    std::string said = "the lock screen shows its own background";
+    if (photo) {
+        // The darkness to the hundredth, with a point whatever the locale says.
+        const double dim = std::clamp(p.state.lock_dim, 0.0, kMaxDim);
+        const int hundredths = static_cast<int>(std::lround(dim * 100.0));
+        char dim_json[32];
+        std::snprintf(dim_json, sizeof dim_json, ",\"dim\":%d.%02d}", hundredths / 100, hundredths % 100);
+        payload = std::string("{\"photo\":true,\"key\":\"") + hex(p.lock_key) + "\",\"name\":\"" + kLockPicture +
+                  "\",\"width\":" + std::to_string(p.lock_w) + ",\"height\":" + std::to_string(p.lock_h) + dim_json;
+        said = "the lock screen shows '" + utf8(p.lock_shown) + "' (" + std::to_string(p.lock_w) + "x" +
+               std::to_string(p.lock_h) + ", darkness " + dim_text(dim) + ")";
+    } else if (!p.settings.lock_photo && !p.state.lock.empty()) {
+        said += " (lock_screen_photo is off)";
+    }
+    const auto status = p.host->emit_event(p.host->ctx, str_view(kLockPhotoEvent), {payload.data(), payload.size()},
+                                           VISE_EVENT_EMIT_DEFERRED);
+    if (status != VISE_OK) {
+        log(VISE_LOG_WARN, std::string("the lock screen's script was not told what to show: ") + status_name(status));
+        return;
+    }
+    if (said != p.lock_told) {
+        p.lock_told = said;
+        log(VISE_LOG_INFO, said);
+    }
+}
+
+// A photo for the lock screen read and handed to VISE, or not: the lock
+// screen's script is told what it shows now (at the next tick).
+void lock_done(Plugin& p)
+{
+    p.lock_ready.reset();
+    p.lock_pending = false;
+    p.lock_dirty = true;
+}
+
+// The lock screen's photo, read: handed to VISE (its picture replaced) and
+// the lock screen's script told.
+void apply_lock_ready(Plugin& p)
+{
+    Decoded& d = *p.lock_ready;
+    const std::string name = utf8(d.picture.name);
+    const bool say = d.why == kGallery && !d.quiet;
+    if (!d.ok) {
+        log(VISE_LOG_WARN, "could not read '" + name + "' (" + utf8(d.picture.path) + ") for the lock screen: " + d.error);
+        if (say) {
+            tip(p, "Lock screen: could not read " + tip_name(d.picture));
+            hud_message(p, "This picture could not be used");
+        }
+        lock_done(p);
+        return;
+    }
+    uint64_t key = 0;
+    const auto status =
+        p.api.picture_rgba(p.api.ctx, kLockPicture, d.width, d.height, d.rgba.data(), d.rgba.size(), &key);
+    if (status == VISE_ERR_UNAVAILABLE || status == VISE_ERR_NOT_SUPPORTED || status == VISE_ERR_OUT_OF_MEMORY) {
+        // Pictures not ready yet (loading), or no room: try again in a moment.
+        if (++p.lock_tries == 30)
+            log(VISE_LOG_INFO, "waiting to hand VISE '" + name + "' for the lock screen (" + status_name(status) + ")");
+        if (status == VISE_ERR_OUT_OF_MEMORY && p.lock_tries > 150) {
+            log(VISE_LOG_WARN, "no room for '" + name + "' among VISE's pictures; the lock screen keeps what it shows");
+            if (say)
+                tip(p, "Lock screen: no room for another picture right now");
+            lock_done(p);
+            return;
+        }
+        p.lock_next_apply = p.clock + 2.0;
+        return;
+    }
+    if (status != VISE_OK) {
+        log(VISE_LOG_WARN, "VISE did not take '" + name + "' for the lock screen: " + status_name(status));
+        if (say)
+            tip(p, "Lock screen: could not use " + tip_name(d.picture));
+        lock_done(p);
+        return;
+    }
+    p.lock_key = key;
+    p.lock_w = d.width;
+    p.lock_h = d.height;
+    p.lock_shown = d.picture.name;
+    {
+        char line[512];
+        std::snprintf(line, sizeof line, "lock screen: '%s' (%ux%u from %ux%u)%s", name.c_str(), d.width, d.height,
+                      d.source_width, d.source_height, d.chosen ? "" : ", set again from the last run");
+        log(VISE_LOG_INFO, line);
+    }
+    if (say) {
+        tip(p, d.tip.empty() ? "Lock screen: " + tip_name(d.picture) : d.tip);
+        hud_message(p, "Lock screen wallpaper set");
+    }
+    lock_done(p);
+}
+
+void queue_lock(Plugin& p, const Picture& picture, uint8_t why, const PartState& part, bool quiet,
+                std::string tip_text = {})
+{
+    Job job;
+    job.serial = ++p.lock_serial;
+    job.picture = picture;
+    job.aspect = kLockAspect;
+    job.max_height = p.settings.max_height;
+    job.chosen = why != kRestore;
+    job.why = why;
+    job.tip = std::move(tip_text);
+    job.quiet = quiet;
+    job.zoom = part.zoom;
+    job.x = part.x;
+    job.y = part.y;
+    p.lock_ready.reset();
+    p.lock_tries = 0;
+    p.lock_next_apply = 0.0;
+    p.lock_pending = true;
+    p.lock_pending_since = p.clock;
+    p.lock_worker.post(std::move(job));
+}
+
+// lock_screen_photo on again in the settings (a photo was set for the lock
+// screen while it was off): the rest of the file stays as it was.
+void turn_lock_photo_on(Plugin& p)
+{
+    p.settings.lock_photo = true;
+    p.lock_photo_on.store(true);
+    const auto path = p.folder + L"\\PhoneWallpaper.ini";
+    if (auto bytes = read_file(path, 64 * 1024)) {
+        const std::string text = modsettings::set_lines(*bytes, {{"lock_screen_photo", "1"}});
+        if (text != *bytes && !write_file(path, text))
+            log(VISE_LOG_WARN, "lock_screen_photo could not be turned on in '" + utf8(path) + "'");
+    }
+    log(VISE_LOG_INFO, "lock_screen_photo turned on again: a photo was set for the lock screen");
+}
+
+// The photo chosen for the lock screen, with its part (with the lock screen's
+// shape) and darkness: set it, and keep the choice. `quiet`: no tip or
+// message (Both: the home screen's say it).
+void choose_lock(Plugin& p, const Picture& picture, std::string text, const PartState& part, double dim, bool quiet)
+{
+    p.state.lock = picture.name;
+    p.state.lock_stamp = picture.stamp;
+    p.state.lock_zoom = part.zoom;
+    p.state.lock_x = part.x;
+    p.state.lock_y = part.y;
+    p.state.lock_dim = std::clamp(dim, 0.0, kMaxDim);
+    p.lock_tried = picture.name;
+    if (!p.settings.lock_photo)
+        turn_lock_photo_on(p);
+    queue_lock(p, picture, kGallery, part, quiet, std::move(text));
+    if (!save_state(p.folder, p.state))
+        log(VISE_LOG_WARN, "the lock screen's choice was not saved in '" + utf8(p.folder) + "'");
+}
+
+// Each tick: the lock screen's script's hellos answered, the lock screen's photo
+// from the last run read once it is there (or when lock_screen_photo is
+// turned on), a photo read handed to VISE, and the lock screen told what to
+// show when that changed.
+void lock_screen(Plugin& p)
+{
+    if (p.hellos.exchange(0)) {
+        bool can = false;
+        std::string version;
+        {
+            std::lock_guard<std::mutex> lock(p.hello_mutex);
+            can = p.hello_can;
+            version = p.hello_version;
+        }
+        p.lock_here.store(can);
+        if (version != kVersion)
+            log(VISE_LOG_WARN, "the lock screen's script is " + (version.empty() ? std::string("of no version") : version) +
+                                   ", this plugin " + kVersion + ": put in both from the same FramedVI");
+        log(VISE_LOG_INFO, can ? "the lock screen's script is running: the wallpaper window offers the lock screen"
+                               : "the lock screen's script is running but can't show a photo: the wallpaper window "
+                                 "offers the home screen only");
+        p.lock_told.clear();   // say what it is told again
+        p.lock_dirty = true;   // the answer: what to show
+    }
+    if (!p.lock_here.load())
+        return;
+    if (p.settings.lock_photo && !p.state.lock.empty() && !p.lock_key && !p.lock_ready &&
+        p.lock_tried != p.state.lock) {
+        p.lock_tried = p.state.lock;
+        const auto list = camera_photos(p.settings);
+        if (const auto at = position(list, p.state.lock))
+            queue_lock(p, list[at - 1], kRestore, PartState{p.state.lock_zoom, p.state.lock_x, p.state.lock_y}, true);
+        else
+            log(VISE_LOG_INFO, "'" + utf8(p.state.lock) + "' is gone; the lock screen keeps its own background");
+    }
+    if (auto done = p.lock_worker.take(); done && done->serial == p.lock_serial)
+        p.lock_ready = std::move(done);
+    if (p.lock_ready && p.clock >= p.lock_next_apply)
+        apply_lock_ready(p);
+    // Told what to show, once no photo for it is being read (so it isn't
+    // told of its own background just before the photo comes), or after a
+    // while anyway.
+    if (p.lock_dirty && (!p.lock_pending || p.clock - p.lock_pending_since > 10.0)) {
+        p.lock_dirty = false;
+        send_lock(p);
+    }
+}
+
 // ----------------------------------------------------- from the Gallery ----
 
-// The picture chosen from the Gallery, with its part: set it, and keep the choice.
-void choose(Plugin& p, const Picture& picture, std::string text, const PartState& part)
+// The picture chosen from the Gallery, with its part and darkness: set it,
+// and keep the choice.
+void choose(Plugin& p, const Picture& picture, std::string text, const PartState& part, double dim)
 {
     p.state.current = picture.name;
     p.state.current_stamp = picture.stamp;
     p.state.zoom = part.zoom;
     p.state.x = part.x;
     p.state.y = part.y;
+    p.state.dim = std::clamp(dim, 0.0, kMaxDim);
     queue(p, picture, kGallery, std::move(text));
     if (!save_state(p.folder, p.state))
         log(VISE_LOG_WARN, "the choice was not saved in '" + utf8(p.folder) + "'");
@@ -3569,7 +4515,7 @@ void set_from_gallery(Plugin& p)
 {
     if (const auto photo = gallery_photo(p)) {
         log(VISE_LOG_INFO, "from the Gallery: photo " + utf8(photo->name));
-        choose(p, *photo, "Wallpaper: " + tip_name(*photo), PartState{});
+        choose(p, *photo, "Wallpaper: " + tip_name(*photo), PartState{}, p.state.dim);
     }
 }
 
@@ -3643,6 +4589,7 @@ void open_editor(Plugin& p, const std::string& by)
     job.picture = *photo;
     job.preview = true;
     p.preview_worker.post(std::move(job));
+    int chosen = kHomeScreen;
     {
         std::lock_guard<std::mutex> lock(p.editor_mutex);
         Editor& e = p.editor;
@@ -3655,13 +4602,25 @@ void open_editor(Plugin& p, const std::string& by)
             e.name[0] = static_cast<char>(toupper(static_cast<unsigned char>(e.name[0])));
         e.width = photo->width;
         e.height = photo->height;
-        // The wallpaper's own part when it is this photo; else all it can show.
+        // The screen chosen last (1.8.0; the home screen when Phone Lock
+        // Screen can't show a photo), and that screen's part when it shows
+        // this photo; else the other screen's; else all it can show.
+        e.target = p.lock_here.load() ? std::clamp(p.state.target, 0, kTargets - 1) : kHomeScreen;
+        chosen = e.target;
+        const PartState home_part{p.state.zoom, p.state.x, p.state.y};
+        const PartState lock_part{p.state.lock_zoom, p.state.lock_x, p.state.lock_y};
+        const bool on_home = p.state.current == photo->name;
+        const bool on_lock = p.lock_here.load() && p.state.lock == photo->name;
         e.part = PartState{};
-        if (p.state.current == photo->name) {
-            e.part.zoom = p.state.zoom;
-            e.part.x = p.state.x;
-            e.part.y = p.state.y;
-        }
+        if (e.target == kLockScreen && on_lock)
+            e.part = lock_part;
+        else if (on_home)
+            e.part = home_part;
+        else if (on_lock)
+            e.part = lock_part;
+        // Each screen's darkness as set last (1.8.0).
+        e.dim[kHomeScreen] = std::clamp(p.state.dim, 0.0, kMaxDim);
+        e.dim[kLockScreen] = std::clamp(p.state.lock_dim, 0.0, kMaxDim);
         e.note.clear();
         e.pixels.clear();
         e.pixels_w = e.pixels_h = 0;
@@ -3671,24 +4630,54 @@ void open_editor(Plugin& p, const std::string& by)
     p.editor_away = 0;
     p.editing.store(true);
     start_holding(p);
-    log(VISE_LOG_INFO, "wallpaper window: photo " + utf8(photo->name) + " (opened with " + by + ")");
+    log(VISE_LOG_INFO, "wallpaper window: photo " + utf8(photo->name) + " (opened with " + by +
+                           (p.lock_here.load() ? std::string("; ") + kTargetPlaces[chosen] + " chosen" : "") +
+                           ")");
 }
 
-// P in the window: its photo and part become the wallpaper.
+// Space in the window: its photo and part become the wallpaper of the screen
+// chosen (1.8.0: the home screen, the lock screen, or both; for both the lock
+// screen shows the middle of the home screen's part), each screen as dark as
+// its bar says.
 void apply_editor(Plugin& p)
 {
     Picture photo;
     PartState part;
+    int target = kHomeScreen;
+    uint32_t width = 0, height = 0;
+    double dim[2] = {};
     {
         std::lock_guard<std::mutex> lock(p.editor_mutex);
         photo = p.editor.photo;
         part = p.editor.part;
+        target = p.lock_here.load() ? std::clamp(p.editor.target, 0, kTargets - 1) : kHomeScreen;
+        width = p.editor.width;
+        height = p.editor.height;
+        // To the whole percent, as the bars say it.
+        for (int s = 0; s < 2; ++s)
+            dim[s] = std::round(std::clamp(p.editor.dim[s], 0.0, kMaxDim) * 100.0) / 100.0;
     }
     close_editor(p, "set");
+    const std::string darkness = target == kBothScreens ? "darkness " + dim_text(dim[kHomeScreen]) + " home, " +
+                                                              dim_text(dim[kLockScreen]) + " lock"
+                                                        : "darkness " + dim_text(dim[target]);
     char line[160];
-    std::snprintf(line, sizeof line, " (zoom %.2f, x %.2f, y %.2f)", part.zoom, part.x, part.y);
-    log(VISE_LOG_INFO, "from the wallpaper window: photo " + utf8(photo.name) + line);
-    choose(p, photo, "Wallpaper: " + tip_name(photo), part);
+    std::snprintf(line, sizeof line, " (zoom %.2f, x %.2f, y %.2f, %s)", part.zoom, part.x, part.y, darkness.c_str());
+    log(VISE_LOG_INFO, "from the wallpaper window: photo " + utf8(photo.name) + " for " + kTargetPlaces[target] +
+                           line);
+    p.state.target = target;
+    const std::string name = tip_name(photo);
+    if (target == kLockScreen) {
+        choose_lock(p, photo, "Lock screen: " + name, part, dim[kLockScreen], false);
+        return;
+    }
+    if (target == kHomeScreen) {
+        choose(p, photo, "Wallpaper: " + name, part, dim[kHomeScreen]);
+        return;
+    }
+    choose(p, photo, "Wallpaper: " + name + " (home and lock screens)", part, dim[kHomeScreen]);
+    choose_lock(p, photo, {}, width && height ? lock_part_from_home(width, height, p.settings.aspect, part) : part,
+                dim[kLockScreen], true);
 }
 
 // The window's photo, read: handed to the overlay thread.
@@ -3715,11 +4704,12 @@ void take_preview(Plugin& p)
     e.pixels_serial = done->serial;
 }
 
-// P, the window's cancel and fit keys, and the window's photo.
+// P, the window's cancel, fit and screen keys, and the window's photo.
 void editor_keys(Plugin& p)
 {
     const int open = p.key_open.exchange(0), pad_open = p.pad_open.exchange(0), set = p.key_set.exchange(0),
               cancel = p.key_cancel.exchange(0), fit = p.key_fit.exchange(0);
+    const int screen_next = p.key_screen.exchange(0), screen_back = p.key_screen_back.exchange(0);
     if ((open || pad_open) && !p.editor_open && p.base && p.view.picture()) {
         if (p.can_edit)
             open_editor(p, open ? keys_now(p)->gallery_name : std::string("the controller's right stick"));
@@ -3739,6 +4729,12 @@ void editor_keys(Plugin& p)
     if (fit) {
         std::lock_guard<std::mutex> lock(p.editor_mutex);
         p.editor.part = PartState{};
+    }
+    if ((screen_next || screen_back) && p.lock_here.load()) {
+        // The next screen (Tab, Y) or the one before (Shift+Tab); the part
+        // stays where it is.
+        std::lock_guard<std::mutex> lock(p.editor_mutex);
+        p.editor.target = ((p.editor.target + screen_next - screen_back) % kTargets + kTargets) % kTargets;
     }
     take_preview(p);
     if (p.canvas_failed.load() && !p.canvas_logged) {
@@ -3803,7 +4799,7 @@ void watch_phone(Plugin& p)
 }
 
 // Counts the keys of ours (the game window's thread: no game calls here):
-// gallery_key opens the window; in it, Esc and the window's keys. The keys
+// gallery_key opens the window; in it, Esc, Tab and the window's keys. The keys
 // that move the part are polled while they are held (on_hud). Any key makes
 // the window and the card show keys again (not a controller's buttons).
 void VISE_CALL on_key(void* user, uint32_t vk, int32_t down, uint32_t modifiers)
@@ -3827,6 +4823,8 @@ void VISE_CALL on_key(void* user, uint32_t vk, int32_t down, uint32_t modifiers)
         p->key_set.fetch_add(1);
     else if (is_key(vk, keys->editor[kFit]))
         p->key_fit.fetch_add(1);
+    else if (vk == VK_TAB)   // the screen (1.8.0): fixed, as Esc is
+        ((modifiers & VISE_KEY_MOD_SHIFT) ? p->key_screen_back : p->key_screen).fetch_add(1);
 }
 
 // Whether the game's window has the keyboard (keys typed elsewhere do nothing).
@@ -3850,7 +4848,7 @@ bool held_down(uint32_t vk)
 // left button for the game's attack, or A in the Gallery).
 bool window_input_held(const Keys& keys)
 {
-    for (const int vk : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_ADD, VK_SUBTRACT, VK_ESCAPE}) {
+    for (const int vk : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_ADD, VK_SUBTRACT, VK_ESCAPE, VK_TAB}) {
         if (GetAsyncKeyState(vk) < 0)
             return true;
     }
@@ -3913,6 +4911,9 @@ bool cursor_hidden()
 // game's camera). A drag that starts on the photo moves the outline with the
 // cursor, one on the phone moves the picture under its screen; the wheel
 // zooms about the point under the cursor, or the part's middle elsewhere.
+// (1.8.0) A press on a darkness bar puts its knob there, and the knob follows
+// the cursor while the button is held; the wheel on a bar changes it 5 % a
+// notch.
 void move_with_mouse(Plugin& p, Editor& e, float W, float H)
 {
     const int wheel = g_wheel.exchange(0, std::memory_order_relaxed);
@@ -3931,19 +4932,40 @@ void move_with_mouse(Plugin& p, Editor& e, float W, float H)
     if (pressed || wheel || (p.mouse_seen && std::hypot(x - p.mouse_x, y - p.mouse_y) > 3.0))
         kbm_used();
     const bool known = e.width && e.height;
-    const double aspect = p.settings.aspect;
+    const double aspect = target_aspect(e.target, p.settings.aspect);
     const EditorLayout& L = p.layout;
+    int screen_clicked = -1, bar_pressed = -1;
+    if (pressed) {
+        for (int t = 0; t < kTargets; ++t) {
+            if (contains(L.screens[t], x, y))
+                screen_clicked = t;
+        }
+        bar_pressed = dim_bar_at(L, x, y);
+    }
     if (!down) {
         p.drag = 0;
+    } else if (screen_clicked >= 0) {
+        // A screen's choice (1.8.0): that screen; the part stays where it is.
+        p.drag = 0;
+        if (p.lock_here.load())
+            e.target = screen_clicked;
+    } else if (bar_pressed >= 0) {
+        // A darkness bar (1.8.0): its knob to the cursor, then dragged.
+        p.drag = kDragDim + bar_pressed;
+        dim_at(L, bar_pressed, x, e.dim[bar_pressed]);
+    } else if (p.drag >= kDragDim) {
+        dim_at(L, p.drag - kDragDim, x, e.dim[p.drag - kDragDim]);
     } else if (p.drag && known && p.mouse_seen) {
         drag_part(L, e.width, e.height, aspect, e.part, p.drag == 2, x - p.mouse_x, y - p.mouse_y);
     } else if (pressed && known) {
-        p.drag = contains(L.photo, x, y) ? 1 : contains(L.screen, x, y) ? 2 : 0;
+        p.drag = contains(L.photo, x, y) ? 1 : contains(L.screen, x, y) || contains(L.screen2, x, y) ? 2 : 0;
     }
     p.mouse_x = x;
     p.mouse_y = y;
     p.mouse_seen = true;
-    if (wheel && known) {
+    if (const int bar = wheel ? dim_bar_at(L, x, y) : -1; bar >= 0) {
+        e.dim[bar] = dim_by_wheel(e.dim[bar], wheel / static_cast<double>(WHEEL_DELTA));
+    } else if (wheel && known) {
         const double factor = std::pow(kWheelZoom, wheel / static_cast<double>(WHEEL_DELTA));
         double px = 0.0, py = 0.0;
         if (photo_point(L, e.width, e.height, aspect, e.part, x, y, px, py))
@@ -3956,7 +4978,7 @@ void move_with_mouse(Plugin& p, Editor& e, float W, float H)
 // The keys held move the part (the overlay thread, under editor_mutex): a
 // press moves it a step; held past a moment, it moves on steadily. So do the
 // controller's D-pad, LB and RB; its right stick moves the part as far as it
-// is pushed.
+// is pushed, and its triggers the darkness (1.8.0).
 void move_with_keys(Plugin& p, Editor& e, double dt, const PadRead& pad)
 {
     const auto keys_held = keys_now(p);
@@ -4003,6 +5025,15 @@ void move_with_keys(Plugin& p, Editor& e, double dt, const PadRead& pad)
         }
         p.held[k] = now[k];
     }
+    // The triggers (1.8.0): LT lighter, RT darker, as fast as they are
+    // pressed, on the bars shown (with both screens, both).
+    if (const double change = (pad.rt - pad.lt) * kDimSpeed * dt; change != 0.0) {
+        const int target = p.lock_here.load() ? e.target : kHomeScreen;
+        for (const int s : {kHomeScreen, kLockScreen}) {
+            if (dim_shown(target, s))
+                e.dim[s] = std::clamp(e.dim[s] + change, 0.0, kMaxDim);
+        }
+    }
     if (!e.width || !e.height)
         return;
     // A tap: 1.5 % of the part's own size, or 1.5 % zoom. Held: 0.9 of its
@@ -4018,7 +5049,7 @@ void move_with_keys(Plugin& p, Editor& e, double dt, const PadRead& pad)
     mx += pad.x * push * move_speed * dt;
     my -= pad.y * push * move_speed * dt;
     const double zoom = by(kHeldIn, zoom_step, zoom_speed) - by(kHeldOut, zoom_step, zoom_speed);
-    const double aspect = p.settings.aspect;
+    const double aspect = target_aspect(e.target, p.settings.aspect);
     if (zoom != 0.0)
         zoom_part(e.width, e.height, aspect, e.part, std::exp(zoom));
     if (mx != 0.0 || my != 0.0)
@@ -4070,6 +5101,8 @@ bool draw_window(Plugin& p, const vise_draw_api_v1* draw)
                 p.key_cancel.fetch_add(1);
             if (pressed & kPadFit)
                 p.key_fit.fetch_add(1);
+            if (pressed & kPadScreen)
+                p.key_screen.fetch_add(1);
             move_with_keys(p, e, dt, pad);
             if (holding)
                 move_with_mouse(p, e, W, H);
@@ -4086,6 +5119,15 @@ bool draw_window(Plugin& p, const vise_draw_api_v1* draw)
             screen.aspect = p.settings.aspect;
             screen.part = e.part;
             screen.note = e.note;
+            screen.screens = p.lock_here.load();
+            screen.target = screen.screens ? e.target : kHomeScreen;
+            screen.lock_off = p.lock_off.load() == 1;
+            screen.dim[kHomeScreen] = e.dim[kHomeScreen];
+            screen.dim[kLockScreen] = e.dim[kLockScreen];
+            // The bar being dragged, else the one under the cursor (1.8.0).
+            screen.dim_hot = p.drag >= kDragDim ? p.drag - kDragDim
+                             : holding && p.mouse_seen ? dim_bar_at(p.layout, p.mouse_x, p.mouse_y)
+                                                       : -1;
         }
     }
     // The game's input (see "holding the game's input" and "the
@@ -4144,8 +5186,9 @@ bool draw_window(Plugin& p, const vise_draw_api_v1* draw)
     if (!photo_ready && screen.note.empty() && p.canvas_failed.load() && screen.width)
         screen.note = "The photo can't be shown (VISE has no room); the outline still works";
     const bool pad_shown = pad_live() && g_pad_mode.load(std::memory_order_relaxed) == 1;
-    screen.keys = editor_hints(*keys_now(p), screen.width, screen.height, screen.aspect, screen.part, holding,
-                               pad_shown);
+    screen.pad = pad_shown;
+    screen.keys = editor_hints(*keys_now(p), screen.width, screen.height, target_aspect(screen.target, screen.aspect),
+                               screen.part, holding, pad_shown);
 
     const bool px = draw->size >= offsetof(vise_draw_api_v1, measure_text_px) + sizeof(void*) &&
                     draw->draw_text_px && draw->measure_text_px;
@@ -4340,6 +5383,14 @@ void VISE_CALL tick(void* user, double dt)
     p.clock += (dt > 0.0 && dt < 10.0) ? dt : 0.0;
 
     watch_settings(p);
+    // The lock screen's script (2.0.0): lock_screen now, the phone's home once
+    // VISE's log gives it, both again after its hello (see "the lock screen").
+    if (p.resend.exchange(false)) {
+        p.settings_dirty = true;
+        p.home_dirty = true;
+    }
+    if (p.settings_dirty)
+        send_settings(p);
 
     if (!p.have_api) {
         if (p.api_refused || p.clock < p.next_api)
@@ -4353,6 +5404,8 @@ void VISE_CALL tick(void* user, double dt)
     // watch_choice), so they are counted before the log is read.
     const uint64_t notes = g_note_head.load(std::memory_order_acquire);
     follow_log(p);
+    if (p.home_dirty)
+        send_home(p);
     watch_screen(p);
     learn_own(p, (dt > 0.0 && dt < 10.0) ? dt : 0.0);
     watch_choice(p, notes);
@@ -4366,6 +5419,9 @@ void VISE_CALL tick(void* user, double dt)
     }
     if (p.ready && p.clock >= p.next_apply)
         apply_ready(p);
+
+    // The lock screen (1.8.0): its script's hellos answered, its photo set.
+    lock_screen(p);
 
     // The choice from the last run, once.
     if (!p.restore_started) {
@@ -4547,10 +5603,33 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                                         status_name(hooked) + ")";
     }
 
+    // The lock screen (see "the lock screen"): VISE's events (ABI 1.3).
+    std::string lock_screen_text = std::string("the lock screen: ") + (p->settings.lock_screen ? "on" : "off (lock_screen)");
+    p->lock_off.store(p->settings.lock_screen ? 0 : 1);
+    p->lock_photo_on.store(p->settings.lock_photo);
+    if (host->size >= offsetof(vise_host_api_v1, emit_event) + sizeof(host->emit_event) && host->subscribe_event &&
+        host->unsubscribe_event && host->emit_event) {
+        const auto hello = host->subscribe_event(host->ctx, str_view(kHelloEvent), &on_lock_hello, p, &p->hello_handle);
+        if (hello == VISE_OK) {
+            p->have_events = true;
+            lock_screen_text += ", a photo for it offered once its script says hello";
+            if (!p->settings.lock_photo)
+                lock_screen_text += " (lock_screen_photo is off)";
+        } else {
+            p->hello_handle = {};
+            lock_screen_text += std::string("; its script gets no photo, setting or reminders (VISE did not let the "
+                                            "plugin listen for it: ") +
+                                status_name(hello) + ")";
+        }
+    } else {
+        lock_screen_text += "; its script gets no photo, setting or reminders (this VISE has no events for plugins)";
+    }
+
     log(VISE_LOG_INFO, std::string("v") + kVersion + " ready; settings in '" + utf8(p->folder) +
                            "', camera photos from '" + utf8(p->settings.gallery) + "'" +
                            (p->state.current.empty() ? "" : ", last choice '" + utf8(p->state.current) + "'") +
-                           "; " + settings_app);
+                           (p->state.lock.empty() ? "" : ", the lock screen's '" + utf8(p->state.lock) + "'") +
+                           "; " + settings_app + "; " + lock_screen_text);
     return VISE_OK;
 }
 
@@ -4568,6 +5647,8 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
         (void)host->unregister_key(host->ctx, p->key_handle);
     if (p->have_hud)
         (void)host->unregister_hud(host->ctx, p->hud_handle);
+    if (p->have_events)
+        (void)host->unsubscribe_event(host->ctx, p->hello_handle);
     // vodka.exe's GetForegroundWindow and XInputGetState entries as they
     // were, and the wheel's hook off.
     unhold_foreground();
@@ -4575,6 +5656,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     stop_wheel();
     p->worker.stop();
     p->preview_worker.stop();
+    p->lock_worker.stop();
     // The window's photo goes back to VISE (the overlay no longer calls us;
     // VISE frees it once the GPU is done with it).
     if (p->canvas && p->have_bridge) {
@@ -4584,9 +5666,9 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     // Pictures go with the game (their removal answers UNAVAILABLE off the
     // game's script thread).
     g_plugin = nullptr;
-    // A key or the card's callback may still be running on its thread: the
-    // plugin's memory then stays (the module is pinned as well).
-    if (!p->have_key && !p->have_hud)
+    // A key, the card's or an event's callback may still be running on its
+    // thread: the plugin's memory then stays (the module is pinned as well).
+    if (!p->have_key && !p->have_hud && !p->have_events)
         delete p;
 }
 
@@ -5138,9 +6220,130 @@ int wmain(int argc, wchar_t** argv)
     const State odd = load_state(folder);
     check(odd.zoom == kMaxZoom && odd.x == 0.0 && odd.y == -1.0, "a part out of range is brought back in");
     check(save_state(folder, saved), "state saves again");
+    // The lock screen's photo and the screen chosen (1.8.0) read back.
+    {
+        State lock_state = saved;
+        lock_state.lock = L"camera:436450421";
+        lock_state.lock_stamp = 1234;
+        lock_state.lock_zoom = 1.75;
+        lock_state.lock_x = -0.5;
+        lock_state.lock_y = 0.25;
+        lock_state.target = kBothScreens;
+        check(save_state(folder, lock_state), "state with the lock screen's photo saves");
+        const State back = load_state(folder);
+        check(back.lock == lock_state.lock && back.lock_stamp == 1234 && close_to(back.lock_zoom, 1.75, 1e-6) &&
+                  close_to(back.lock_x, -0.5, 1e-6) && close_to(back.lock_y, 0.25, 1e-6) &&
+                  back.target == kBothScreens && back.current == lock_state.current &&
+                  close_to(back.zoom, lock_state.zoom, 1e-6),
+              "the lock screen's photo, its part and the screen chosen read back");
+        write_file(folder + L"\\state.ini", "current=x\r\ntarget=LOCK\r\n");
+        const State lock_only = load_state(folder);
+        check(lock_only.target == kLockScreen && lock_only.lock.empty() && lock_only.lock_zoom == 1.0,
+              "target is read in any case");
+        write_file(folder + L"\\state.ini", "current=x\r\ntarget=everywhere\r\nlock_zoom=50\r\nlock_x=nan\r\n");
+        const State odd_target = load_state(folder);
+        check(odd_target.target == kHomeScreen && odd_target.lock_zoom == kMaxZoom && odd_target.lock_x == 0.0,
+              "an unknown screen is the home screen; the lock screen's part out of range is brought back in");
+        check(save_state(folder, saved), "state saves again");
+        const auto plain = read_file(folder + L"\\state.ini", 64 * 1024);
+        check(plain && plain->find("lock") == std::string::npos && plain->find("target") == std::string::npos &&
+                  plain->find("dim") == std::string::npos,
+              "with no lock screen photo, the home screen chosen and no darkness, state.ini is as 1.7.0 wrote it");
+        const State plain_back = load_state(folder);
+        check(plain_back.dim == 0.0 && close_to(plain_back.lock_dim, kLockDim, 1e-6),
+              "without darkness lines: the home screen's photo as it is, the lock screen's 30 %");
+        // The darkness (1.8.0) reads back, each screen's.
+        State dark = saved;
+        dark.dim = 0.45;
+        dark.lock = L"camera:5001";
+        dark.lock_dim = 0.6;
+        check(save_state(folder, dark), "state with the darkness saves");
+        const auto dark_text = read_file(folder + L"\\state.ini", 64 * 1024);
+        const State dark_back = load_state(folder);
+        check(dark_text && dark_text->find("dim=0.45\r\n") != std::string::npos &&
+                  dark_text->find("lock_dim=0.60\r\n") != std::string::npos && close_to(dark_back.dim, 0.45, 1e-6) &&
+                  close_to(dark_back.lock_dim, 0.6, 1e-6),
+              "the darkness of both screens reads back (dim=0.45, lock_dim=0.60)");
+        dark.lock_dim = 0.0;
+        check(save_state(folder, dark) && load_state(folder).lock_dim == 0.0,
+              "a lock screen with no darkness at all reads back as none (not 30 %)");
+        write_file(folder + L"\\state.ini", "current=x\r\ndim=3\r\nlock_dim=-1\r\n");
+        const State odd_dim = load_state(folder);
+        check(odd_dim.dim == kMaxDim && odd_dim.lock_dim == 0.0, "darkness out of range is brought back in (0 to 80 %)");
+        check(save_state(folder, saved), "state saves again");
+    }
+    // The darkness (1.8.0): a photo darkened as black that strong over it.
+    {
+        std::vector<uint8_t> px = {200, 100, 0, 255, 255, 255, 255, 77};
+        darken(px, 0.3);
+        check(px == std::vector<uint8_t>{140, 70, 0, 255, 179, 179, 179, 77}, "darken: colours times 0.7, alpha kept");
+        std::vector<uint8_t> same = {200, 100, 0, 255};
+        darken(same, 0.0);
+        check(same == std::vector<uint8_t>{200, 100, 0, 255}, "darken by 0 changes nothing");
+        check(dim_text(0.3) == "30%" && dim_text(0.0) == "0%" && dim_text(kMaxDim) == "80%" && dim_text(0.296) == "30%",
+              "the bar says the darkness in whole percent");
+        check(close_to(dim_by_wheel(0.3, 1.0), 0.35, 1e-9) && close_to(dim_by_wheel(0.3, -2.0), 0.2, 1e-9) &&
+                  dim_by_wheel(0.78, 1.0) == kMaxDim && dim_by_wheel(0.02, -1.0) == 0.0,
+              "the wheel on a bar: 5 % a notch, kept within 0 to 80 %");
+        check(trigger_past(0) == 0.0 && trigger_past(XINPUT_GAMEPAD_TRIGGER_THRESHOLD) == 0.0 &&
+                  trigger_past(255) == 1.0 && trigger_past(143) > 0.49 && trigger_past(143) < 0.51,
+              "a trigger past its dead zone, 0 to 1");
+    }
+    // The lock screen's part (1.8.0): part_of_box undoes crop_part; with both
+    // screens the lock screen shows the middle of the home screen's part.
+    {
+        bool round_trip = true;
+        for (const PartState s : {PartState{1.0, 0.0, 0.0}, PartState{1.4, 0.35, -0.2}, PartState{2.5, -1.0, 1.0},
+                                  PartState{1.0, 1.0, 0.0}, PartState{4.0, 0.7, 0.9}}) {
+            for (const double aspect : {0.64, kLockAspect}) {
+                for (const double w : {960.0, 1920.0}) {
+                    const double h = w == 960.0 ? 536.0 : 1080.0;
+                    const Box b = crop_part(w, h, aspect, s.zoom, s.x, s.y);
+                    const PartState back = part_of_box(w, h, aspect, b);
+                    const Box again = crop_part(w, h, aspect, back.zoom, back.x, back.y);
+                    round_trip = round_trip && again.x == b.x && again.y == b.y && again.w == b.w && again.h == b.h;
+                }
+            }
+        }
+        check(round_trip, "part_of_box gives back the part crop_part cut");
+        bool middles = true;
+        for (const PartState home : {PartState{1.0, 0.0, 0.0}, PartState{1.4, 0.35, -0.2}, PartState{3.0, -1.0, 1.0},
+                                     PartState{1.0, -1.0, 0.0}, PartState{2.0, 1.0, -1.0}}) {
+            const Box h = crop_part(960, 536, 0.64, home.zoom, home.x, home.y);
+            const PartState lock = lock_part_from_home(960, 536, 0.64, home);
+            const Box l = crop_part(960, 536, kLockAspect, lock.zoom, lock.x, lock.y);
+            middles = middles && l.h == h.h && close_to(l.w / l.h, kLockAspect, 0.005) &&
+                      close_to(l.x + l.w / 2.0, h.x + h.w / 2.0, 1.0) && l.y == h.y && l.x >= h.x &&
+                      l.x + l.w <= h.x + h.w;
+        }
+        check(middles, "both screens: the lock screen shows the middle of the home screen's part, as tall");
+        const PartState fitted = lock_part_from_home(960, 536, 0.64, PartState{});
+        check(fitted.zoom == 1.0 && close_to(fitted.x, 0.0, 0.01) && fitted.y == 0.0,
+              "both screens, the photo fitted: the lock screen's fitted too");
+        check(target_aspect(kLockScreen, 0.64) == kLockAspect && target_aspect(kHomeScreen, 0.64) == 0.64 &&
+                  target_aspect(kBothScreens, 0.64) == 0.64 && close_to(kLockAspect, 0.5721, 0.0001),
+              "the outline's shape: the lock screen's own (690 x 1206), else the home screen's");
+    }
+    // What the lock screen's script says (1.8.0).
+    {
+        const std::string hello = "{\"version\":\"1.2.0\",\"wallpaper\":1}";
+        const std::string spaced = "{ \"wallpaper\" : 1 , \"version\" : \"1.2.0\" }";
+        const std::string old_hello = "{\"version\":\"1.1.0\"}";
+        check(json_double(hello, "wallpaper") == 1.0 && json_string(hello, "version") == std::string("1.2.0") &&
+                  json_double(spaced, "wallpaper") == 1.0 && json_string(spaced, "version") == std::string("1.2.0") &&
+                  !json_double(old_hello, "wallpaper") && json_string(old_hello, "version") == std::string("1.1.0") &&
+                  !json_double("", "wallpaper") && !json_double("{\"wallpaper\":\"yes\"}", "wallpaper") &&
+                  !json_string("{\"version\":\"1.\\u0032\"}", "version"),
+              "a hello: its version, and whether it can show a photo");
+        check(json_bool("{\"lock_screen\":true}", "lock_screen") == true &&
+                  json_bool("{\"lock_screen\": false}", "lock_screen") == false &&
+                  !json_bool("{\"lock_screen\":1}", "lock_screen") && !json_bool("{}", "lock_screen") &&
+                  !json_bool("{\"x\":\"lock_screen\"}", "lock_screen"),
+              "its settings: the lock screen on or off");
+    }
     const Settings settings = load_settings(folder);
     const auto ini = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
-    check(ini && *ini == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings &&
+    check(ini && *ini == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
               ini->find("camera") == std::string::npos && ini->find("pictures") == std::string::npos &&
               ini->find(kTipsLine) != std::string::npos,
           "default settings file written (no camera or pictures since 1.7.0)");
@@ -5181,7 +6384,7 @@ int wmain(int argc, wchar_t** argv)
         write_file(folder + L"\\PhoneWallpaper.ini", v130);
         const Settings from130 = load_settings(folder);
         const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
-        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings &&
+        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
                   default_keys(from130),
               "a settings file of 1.3.0 is brought up to date (as a new one would be written)");
         const Settings again = load_settings(folder);
@@ -5194,7 +6397,7 @@ int wmain(int argc, wchar_t** argv)
         write_file(folder + L"\\PhoneWallpaper.ini", v140);
         const Settings from140 = load_settings(folder);
         const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
-        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings &&
+        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
                   default_keys(from140),
               "a settings file of 1.4.0 gets this version's keys");
         // One whose keys were changed keeps them, and its comment; it gets
@@ -5208,6 +6411,7 @@ int wmain(int argc, wchar_t** argv)
         want.replace(0, std::strlen(kDefaultSettings160), kDefaultSettings);
         want.replace(want.find(kGalleryLine140), std::strlen(kGalleryLine140), kGalleryLine);
         want.insert(want.find("\r\ncancel_key=") + 2, "set_key=Space\r\n");
+        want += kLockSettings;
         check(kept_text && *kept_text == want && kept.keys.editor[kLeft] == 'Q' && kept.keys.editor[kRight] == '6' &&
                   kept.keys.editor[kSet] == VK_SPACE,
               "a 1.4.0 file with a key changed keeps its keys, and gets set_key (Space) above cancel_key");
@@ -5218,7 +6422,7 @@ int wmain(int argc, wchar_t** argv)
         write_file(folder + L"\\PhoneWallpaper.ini", v141);
         const Settings from141 = load_settings(folder);
         const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
-        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings &&
+        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
                   default_keys(from141),
               "a settings file of 1.4.1 to 1.5.2 gets the arrows, F, Space and R, and no zoom keys, as a new one "
               "has");
@@ -5267,7 +6471,8 @@ int wmain(int argc, wchar_t** argv)
                   lookup(parse_pairs(lf), L"set_key") == L"Space",
               "a file with LF line ends: set_key with LF too");
         // From 1.6.0 on J L I K are a choice like any other.
-        std::string chosen = modsettings::set_lines(std::string(kDefaultSettings) + kGallerySettings + kEditorSettings,
+        std::string chosen = modsettings::set_lines(std::string(kDefaultSettings) + kGallerySettings +
+                                                        kEditorSettings + kLockSettings,
                                                     {{"move_left_key", "J"},
                                                      {"move_right_key", "L"},
                                                      {"move_up_key", "I"},
@@ -5282,7 +6487,7 @@ int wmain(int argc, wchar_t** argv)
         write_file(folder + L"\\PhoneWallpaper.ini", v160);
         const Settings from160 = load_settings(folder);
         const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
-        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings &&
+        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
                   default_keys(from160) && from160.tips,
               "a settings file of 1.6.0 loses camera and pictures and gets the tips comment of now");
         std::string again = *text;
@@ -5293,6 +6498,97 @@ int wmain(int argc, wchar_t** argv)
                   mine.find("pictures") == std::string::npos && mine.find(kTipsLine) != std::string::npos &&
                   lookup(parse_pairs(mine), L"tips") == L"0" && lookup(parse_pairs(mine), L"fit_key") == L"M",
               "camera and pictures go whatever they said; tips and the keys keep their own");
+    }
+    // The lock screen's settings (lock_screen 2.0.0, lock_screen_photo
+    // 1.8.0): at the end of a file of 1.7.0, on unless they say 0.
+    {
+        const std::string v170 = std::string(kDefaultSettings) + kGallerySettings + kEditorSettings;
+        const std::string now = v170 + kLockSettings;
+        write_file(folder + L"\\PhoneWallpaper.ini", v170);
+        const Settings from170 = load_settings(folder);
+        const auto text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+        check(text && *text == now && from170.lock_photo && from170.lock_screen && default_keys(from170),
+              "a settings file of 1.7.0 gets lock_screen and lock_screen_photo at the end, as a new one has");
+        check(now.find("cancel_key=R\r\n\r\n; lock_screen:") != std::string::npos &&
+                  now.find("\r\nlock_screen=1\r\n\r\n; lock_screen_photo:") != std::string::npos &&
+                  now.size() >= 23 && now.compare(now.size() - 23, 23, "\r\nlock_screen_photo=1\r\n") == 0,
+              "lock_screen, then lock_screen_photo, a blank line before each");
+        // 1.8.0's file: lock_screen before lock_screen_photo, whose comment
+        // is now's (no "with Phone Lock Screen"); a photo turned off stays off.
+        for (const char* photo : {"lock_screen_photo=1\r\n", "lock_screen_photo=0\r\n"}) {
+            const std::string v180 = v170 + "\r\n" + kLockPhotoComment180 + photo;
+            std::string up = v180;
+            const std::string want = modsettings::set_lines(now, {{"lock_screen_photo", photo[18] == '0' ? "0" : "1"}});
+            check(upgrade_settings(up) && up == want && up.find("Phone Lock Screen") == std::string::npos,
+                  "a settings file of 1.8.0 gets lock_screen before lock_screen_photo and now's comment");
+            std::string again = up;
+            check(!upgrade_settings(again), "and 2.0.0's needs no upgrade");
+        }
+        {
+            // 1.8.0's with lock_screen_photo's comment changed: lock_screen
+            // still goes before its line.
+            std::string mine = v170 + "\r\n; my note\r\nlock_screen_photo=0\r\n";
+            check(upgrade_settings(mine) &&
+                      mine.find("; my note\r\n; lock_screen:") != std::string::npos &&
+                      mine.find("lock_screen=1\r\n\r\nlock_screen_photo=0\r\n") != std::string::npos,
+                  "lock_screen before a lock_screen_photo line whose comment is the player's");
+            std::string lone = "tips=1\r\nlock_screen=0\r\n";
+            check(upgrade_settings(lone) && lookup(parse_pairs(lone), L"lock_screen") == L"0" &&
+                      lookup(parse_pairs(lone), L"lock_screen_photo") == L"1",
+                  "a file with lock_screen alone keeps it and gets the rest");
+        }
+        {
+            const std::string off = modsettings::set_lines(now, {{"lock_screen", "0"}});
+            write_file(folder + L"\\PhoneWallpaper.ini", off);
+            const Settings screen_off = load_settings(folder);
+            const auto off_text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+            check(!screen_off.lock_screen && screen_off.lock_photo && off_text && *off_text == off,
+                  "lock_screen=0: the lock screen off, and the file stays");
+        }
+        std::string again = *text;
+        check(!upgrade_settings(again), "and needs no upgrade after that");
+        const std::string off = modsettings::set_lines(now, {{"lock_screen_photo", "0"}});
+        write_file(folder + L"\\PhoneWallpaper.ini", off);
+        const Settings lock_off = load_settings(folder);
+        const auto off_text = read_file(folder + L"\\PhoneWallpaper.ini", 64 * 1024);
+        check(!lock_off.lock_photo && off_text && *off_text == off, "lock_screen_photo=0: off, and the file stays");
+        std::string lf = v170;
+        for (auto at = lf.find("\r\n"); at != std::string::npos; at = lf.find("\r\n", at))
+            lf.erase(at, 1);
+        check(upgrade_settings(lf) && lf.find('\r') == std::string::npos &&
+                  lf.find("cancel_key=R\n\n; lock_screen:") != std::string::npos &&
+                  lf.find("\nlock_screen=1\n\n; lock_screen_photo:") != std::string::npos &&
+                  lf.find("\nlock_screen_photo=1\n") != std::string::npos,
+              "a file with LF line ends: lock_screen and lock_screen_photo with LF too");
+        std::string lf180 = v170 + "\r\n" + kLockPhotoComment180 + "lock_screen_photo=1\r\n";
+        for (auto at = lf180.find("\r\n"); at != std::string::npos; at = lf180.find("\r\n", at))
+            lf180.erase(at, 1);
+        check(upgrade_settings(lf180) && lf180.find('\r') == std::string::npos &&
+                  lf180.find("cancel_key=R\n\n; lock_screen:") != std::string::npos &&
+                  lf180.find("\nlock_screen=1\n\n; lock_screen_photo: the wallpaper window") != std::string::npos,
+              "1.8.0's file with LF line ends: lock_screen and the new comment with LF too");
+        std::string short_file = "tips=0";
+        check(upgrade_settings(short_file) && short_file.rfind("tips=0\r\n", 0) == 0 &&
+                  lookup(parse_pairs(short_file), L"lock_screen_photo") == L"1" &&
+                  lookup(parse_pairs(short_file), L"lock_screen") == L"1" &&
+                  lookup(parse_pairs(short_file), L"gallery_key") == L"P",
+              "a file without gallery_key gets lock_screen and lock_screen_photo with the rest");
+        std::string no_end = v170.substr(0, v170.size() - 2);   // cancel_key=R without its line end
+        check(upgrade_settings(no_end) && no_end.find("cancel_key=R\r\n\r\n; lock_screen:") != std::string::npos,
+              "a file ending without a line end: lock_screen after one");
+        // As Manage Mods reads them: On/Off switches (their notes name no
+        // numbers), and their notes say nothing of when the file is read.
+        for (const char* comment : {kLockScreenComment, kLockPhotoComment}) {
+            std::string notes = comment;
+            for (auto& c : notes)
+                c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+            bool plain_notes = notes.find_first_of("0123456789") == std::string::npos;
+            for (const char* word : {"no restart", "read again", "reload", "at once", "without restart",
+                                     "while playing", "while you play", "restart", "at game start", "at start",
+                                     "when the game starts", "next start", "game starts again"})
+                plain_notes = plain_notes && notes.find(word) == std::string::npos;
+            check(plain_notes, "lock_screen's and lock_screen_photo's notes: no numbers, no word of when the file is read");
+        }
     }
     // 1.3.0's file with its comment changed: the window's keys are added at the end.
     write_file(folder + L"\\PhoneWallpaper.ini", "gallery_key=O\r\n; mine\r\nadjust=1\r\n");
@@ -5397,9 +6693,9 @@ int wmain(int argc, wchar_t** argv)
                 keys_ok = keys_ok && (defaults[j] == 0 || !same_key(defaults[i], defaults[j]));
             keys_ok = keys_ok && defaults[i] != 0;
         }
-        check(info.name == "Phone Wallpaper" && info.version == kVersion && info.file == L"PhoneWallpaper.ini" &&
+        check(info.name == "FramedVI" && info.version == kVersion && info.file == L"PhoneWallpaper.ini" &&
                   info.live && keys_ok,
-              "modsettings.ini: Phone Wallpaper, live, its 10 keys in order with distinct defaults (none to zoom)");
+              "modsettings.ini: FramedVI, live, its 10 keys in order with distinct defaults (none to zoom)");
         bool alone = !info.keys.empty() && !info.keys[0].alone;
         for (std::size_t i = 1; alone && i < info.keys.size(); ++i)
             alone = info.keys[i].alone && info.keys[i].refuse.empty();
@@ -5429,7 +6725,7 @@ int wmain(int argc, wchar_t** argv)
               "an upgrade keeps a key added at the end (no window keys yet)");
         // The page's write: one line changed, read as the new key.
         const std::string page_wrote = modsettings::set_lines(std::string(kDefaultSettings) + kGallerySettings +
-                                                                  kEditorSettings,
+                                                                  kEditorSettings + kLockSettings,
                                                               {{"move_left_key", "H"}, {"zoom_in_key", "J"}});
         const Keys changed = read_keys(parse_pairs(page_wrote));
         std::string unchanged = page_wrote;
@@ -5615,6 +6911,18 @@ int wmain(int argc, wchar_t** argv)
         job.zoom = 1.0;
         job.x = 0.0;
         job.y = 0.0;
+        // (1.8.0) Darker: the same part, each colour times 1 - dim.
+        {
+            Job darker = job;
+            darker.dim = 0.5;
+            const Decoded dark = decode(factory.Get(), darker);
+            bool halved = dark.ok && c.ok && dark.rgba.size() == c.rgba.size() && close_to(dark.dim, 0.5, 1e-9);
+            for (std::size_t i = 0; halved && i < c.rgba.size(); ++i)
+                halved = dark.rgba[i] == (i % 4 == 3 ? 0xFF : static_cast<uint8_t>(std::lround(c.rgba[i] * 0.5)));
+            check(halved, "darkness 50 %: the photo's part with each colour halved, still opaque");
+            darker.dim = 5.0;
+            check(decode(factory.Get(), darker).dim == kMaxDim, "darkness past 80 % is 80 %");
+        }
         // The window's copy: all of the photo.
         Job preview = job;
         preview.preview = true;
@@ -5622,6 +6930,12 @@ int wmain(int argc, wchar_t** argv)
         check(small_copy.ok && small_copy.width == 960 && small_copy.height == 536 && small_copy.source_width == 960 &&
                   small_copy.rgba.size() == 960u * 536u * 4u && small_copy.rgba[3] == 0xFF,
               "the window's copy of a photo: all of it, opaque");
+        {
+            Job dark_preview = preview;
+            dark_preview.dim = 0.5;
+            const Decoded copy = decode(factory.Get(), dark_preview);
+            check(copy.ok && copy.rgba == small_copy.rgba, "the window's copy is never darkened (its phones show it)");
+        }
 
         // 6. The wallpaper window, painted as VISE's overlay would.
         Settings shown_settings;
@@ -5645,12 +6959,13 @@ int wmain(int argc, wchar_t** argv)
         bool all_pad = true;
         for (const auto& hint : pad_keys)
             all_pad = all_pad && hint.pad;
-        check(pad_keys.size() == 5 && all_pad && pad_keys[0].keys == std::vector<std::string>{"RS", "D-pad"} &&
+        check(pad_keys.size() == 6 && all_pad && pad_keys[0].keys == std::vector<std::string>{"RS", "D-pad"} &&
                   pad_keys[0].active && pad_keys[1].keys == std::vector<std::string>{"LB", "RB"} &&
-                  pad_keys[2].keys == std::vector<std::string>{"X"} && pad_keys[2].label == "Fit" &&
-                  pad_keys[3].keys == std::vector<std::string>{"A"} && pad_keys[3].label == "Set as wallpaper" &&
-                  pad_keys[4].keys == std::vector<std::string>{"B"} && pad_keys[4].label == "Cancel",
-              "a controller used last: its buttons in the list (RS and D-pad move, LB RB, X, A, B)");
+                  pad_keys[2].keys == std::vector<std::string>{"LT", "RT"} && pad_keys[2].label == "Darkness" &&
+                  pad_keys[3].keys == std::vector<std::string>{"X"} && pad_keys[3].label == "Fit" &&
+                  pad_keys[4].keys == std::vector<std::string>{"A"} && pad_keys[4].label == "Set as wallpaper" &&
+                  pad_keys[5].keys == std::vector<std::string>{"B"} && pad_keys[5].label == "Cancel",
+              "a controller used last: its buttons in the list (RS and D-pad move, LB RB, LT RT darkness, X, A, B)");
         const auto fit_keys = editor_hints(shown_settings.keys, 960, 536, 0.64, PartState{});
         check(fit_keys[0].active && fit_keys[0].room_x && !fit_keys[0].room_y,
               "nothing to move up or down at 1x: Up and Down are faint");
@@ -5705,6 +7020,9 @@ int wmain(int argc, wchar_t** argv)
                       close_to(L.shown.y + kept.y * L.shown.h / 536.0, L.screen.y, 0.01) &&
                       close_to(kept.w * L.shown.w / 960.0, L.screen.w, 0.5),
                   "the outline is the kept kept, and the phone shows that kept");
+            check(L.dims[kHomeScreen].w > 0.0 && L.dims[kLockScreen].w == 0.0 &&
+                      L.dims[kHomeScreen].y > L.phone.y + L.phone.h && inside(L.dim_hits[kHomeScreen], L.window),
+                  "without the lock screen's script: the home screen's darkness bar under the phone (1.8.0)");
             if (argc >= 3) {
                 Decoded picture;
                 picture.width = static_cast<uint32_t>(size.w);
@@ -5735,6 +7053,154 @@ int wmain(int argc, wchar_t** argv)
                     std::wstring path = argv[2];
                     path += L".window-pad-" + std::wstring(size.name) + L".png";
                     check(save_png(factory.Get(), path, picture), "the window painted with the controller's buttons");
+                }
+            }
+        }
+        // The lock screen (1.8.0): the screens' choice, and the outline and
+        // the phones for the screen chosen.
+        for (int target = 0; target < kTargets; ++target) {
+            EditorScreen chosen = screen;
+            chosen.screens = true;
+            chosen.target = target;
+            const double aspect = target_aspect(target, screen.aspect);
+            chosen.keys = editor_hints(shown_settings.keys, screen.width, screen.height, aspect, screen.part, true);
+            for (const auto& size : sizes) {
+                TestCanvas canvas(size.w, size.h);
+                canvas.photo = &small_copy;
+                const EditorLayout L = draw_editor(test_painter(canvas, gdi, true), static_cast<float>(size.w),
+                                                   static_cast<float>(size.h), chosen);
+                const Box whole{0, 0, static_cast<double>(size.w), static_cast<double>(size.h)};
+                const Box kept = crop_part(960, 536, aspect, screen.part.zoom, screen.part.x, screen.part.y);
+                const double k = L.photo.w / 960.0;
+                bool pills = true;
+                for (int t = 0; t < kTargets; ++t)
+                    pills = pills && L.screens[t].w > 0.0 && inside(L.screens[t], L.window) &&
+                            (t == 0 || L.screens[t - 1].x + L.screens[t - 1].w < L.screens[t].x) &&
+                            L.screens[t].y + L.screens[t].h < L.photo.y && L.screens[t].y + L.screens[t].h < L.phone.y;
+                const bool both = target == kBothScreens;
+                bool second = !both ? L.screen2.w == 0.0 && L.phone2.w == 0.0
+                                    : inside(L.phone2, L.window) && inside(L.screen2, L.phone2) &&
+                                          close_to(L.screen2.w / L.screen2.h, kLockAspect, 0.001) &&
+                                          close_to(L.screen2.h, L.screen.h, 0.001) &&
+                                          L.phone.x + L.phone.w < L.phone2.x;
+                check(inside(L.window, whole) && inside(L.photo, L.window) && inside(L.phone, L.window) &&
+                          inside(L.frame, L.photo) && inside(L.screen, L.phone) && L.photo.x + L.photo.w < L.phone.x &&
+                          pills && second && close_to(L.frame.w / L.frame.h, aspect, 0.01) &&
+                          close_to(L.frame.x, L.photo.x + kept.x * k, 0.01) &&
+                          close_to(L.screen.w / L.screen.h, aspect, 0.001) &&
+                          close_to(L.shown.x + kept.x * L.shown.w / 960.0, L.screen.x, 0.01) &&
+                          close_to(kept.w * L.shown.w / 960.0, L.screen.w, 0.5),
+                      "the screens' choice: the window fits the screen; the outline and the phone have the shape "
+                      "of the screen chosen (with both, a second phone, the lock screen's)");
+                if (both) {
+                    // The lock screen's phone shows the middle of the part.
+                    const PartState lp = lock_part_from_home(960, 536, screen.aspect, screen.part);
+                    const Box lk = crop_part(960, 536, kLockAspect, lp.zoom, lp.x, lp.y);
+                    double px = 0.0, py = 0.0;
+                    check(close_to(L.shown2.x + lk.x * L.shown2.w / 960.0, L.screen2.x, 0.01) &&
+                              close_to(lk.w * L.shown2.w / 960.0, L.screen2.w, 0.5) &&
+                              photo_point(L, 960, 536, screen.aspect, screen.part, L.screen2.x + L.screen2.w / 2.0,
+                                          L.screen2.y + L.screen2.h / 2.0, px, py) &&
+                              close_to(px, kept.x + kept.w / 2.0, 1.0) && close_to(py, kept.y + kept.h / 2.0, 1.0),
+                          "both screens: the lock screen's phone shows the middle of the part, and points into it");
+                }
+                // (1.8.0) A darkness bar under each phone shown, in the
+                // window, its middle 40 %, its ends 0 and 80 %.
+                bool bars = true;
+                for (const int s : {kHomeScreen, kLockScreen}) {
+                    const Box& t = L.dims[s];
+                    if (!dim_shown(target, s)) {
+                        bars = bars && t.w == 0.0 && L.dim_hits[s].w == 0.0;
+                        continue;
+                    }
+                    const Box& body = both && s == kLockScreen ? L.phone2 : L.phone;
+                    double mid = -1.0, low = -1.0, high = -1.0;
+                    bars = bars && t.w > 0.0 && inside(L.dim_hits[s], L.window) && inside(t, L.dim_hits[s]) &&
+                           t.y > body.y + body.h && t.x >= body.x && t.x + t.w <= body.x + body.w + 0.5 &&
+                           dim_at(L, s, t.x + t.w / 2.0, mid) && close_to(mid, 0.4, 1e-9) &&
+                           dim_at(L, s, t.x - 50.0, low) && low == 0.0 && dim_at(L, s, t.x + t.w + 50.0, high) &&
+                           high == kMaxDim && dim_bar_at(L, t.x + t.w / 2.0, t.y + t.h / 2.0) == s &&
+                           dim_bar_at(L, body.x + body.w / 2.0, body.y + body.h / 2.0) == -1;
+                }
+                check(bars, "the darkness bars: one under each phone shown, in the window; across it 0 to 80 %");
+                if (argc >= 3) {
+                    Decoded picture;
+                    picture.width = static_cast<uint32_t>(size.w);
+                    picture.height = static_cast<uint32_t>(size.h);
+                    picture.rgba = canvas.rgba;
+                    std::wstring path = argv[2];
+                    path += L".window-" + std::wstring(target == kHomeScreen  ? L"home"
+                                                       : target == kLockScreen ? L"lock"
+                                                                               : L"both") +
+                            L"-" + std::wstring(size.name) + L".png";
+                    check(save_png(factory.Get(), path, picture), "the window painted with the screens' choice");
+                }
+            }
+        }
+        // (1.8.0) Each phone as dark as its bar says: the middle of its
+        // screen (no shades of the lock screen there), lit as much times 1 - dim.
+        {
+            const auto light = [&](const EditorScreen& es, bool second) {
+                TestCanvas canvas(1920, 1080);
+                canvas.photo = &small_copy;
+                const EditorLayout L = draw_editor(test_painter(canvas, gdi, true), 1920.0f, 1080.0f, es);
+                const Box& sc = second ? L.screen2 : L.screen;
+                double sum = 0.0;
+                int n = 0;
+                for (int y = static_cast<int>(sc.y + sc.h * 0.45); y < static_cast<int>(sc.y + sc.h * 0.55); ++y) {
+                    for (int x = static_cast<int>(sc.x + sc.w * 0.3); x < static_cast<int>(sc.x + sc.w * 0.7); ++x) {
+                        const uint8_t* q = &canvas.rgba[(static_cast<std::size_t>(y) * 1920u + x) * 4u];
+                        sum += q[0] + q[1] + q[2];
+                        ++n;
+                    }
+                }
+                return n ? sum / n : 0.0;
+            };
+            EditorScreen lit = screen;
+            lit.screens = true;
+            lit.target = kBothScreens;
+            lit.dim[kHomeScreen] = 0.0;
+            lit.dim[kLockScreen] = 0.0;
+            EditorScreen dark = lit;
+            dark.dim[kHomeScreen] = 0.5;
+            dark.dim[kLockScreen] = 0.25;
+            const double home_lit = light(lit, false), home_dark = light(dark, false);
+            const double lock_lit = light(lit, true), lock_dark = light(dark, true);
+            check(home_lit > 30.0 && lock_lit > 30.0 && close_to(home_dark / home_lit, 0.5, 0.03) &&
+                      close_to(lock_dark / lock_lit, 0.75, 0.03),
+                  "each phone as dark as its own bar says (home 50 %, lock 25 %)");
+            EditorScreen home_only = lit;
+            home_only.target = kHomeScreen;
+            home_only.dim[kHomeScreen] = 0.0;
+            home_only.dim[kLockScreen] = 0.8;
+            check(close_to(light(home_only, false), home_lit, 0.5), "the lock screen's darkness leaves the home screen's phone");
+        }
+        // With a controller used last (Y switches), and the lock screen off in
+        // the settings.
+        {
+            EditorScreen pad_lock = screen;
+            pad_lock.screens = true;
+            pad_lock.target = kBothScreens;
+            pad_lock.pad = true;
+            pad_lock.lock_off = true;
+            pad_lock.keys = editor_hints(shown_settings.keys, screen.width, screen.height, screen.aspect, screen.part,
+                                         true, true);
+            for (const auto& size : sizes) {
+                TestCanvas canvas(size.w, size.h);
+                canvas.photo = &small_copy;
+                const EditorLayout L = draw_editor(test_painter(canvas, gdi, true), static_cast<float>(size.w),
+                                                   static_cast<float>(size.h), pad_lock);
+                check(inside(L.window, Box{0, 0, static_cast<double>(size.w), static_cast<double>(size.h)}) &&
+                          L.screens[0].w > 0.0,
+                      "the screens' choice with the controller's buttons fits the screen");
+                if (argc >= 3) {
+                    Decoded picture;
+                    picture.width = static_cast<uint32_t>(size.w);
+                    picture.height = static_cast<uint32_t>(size.h);
+                    picture.rgba = canvas.rgba;
+                    std::wstring path = argv[2];
+                    path += L".window-both-pad-off-" + std::wstring(size.name) + L".png";
+                    save_png(factory.Get(), path, picture);
                 }
             }
         }
@@ -5792,21 +7258,32 @@ int wmain(int argc, wchar_t** argv)
             const Decoded real = decode(factory.Get(), given);
             check(real.ok, "the given gallery file is read");
             if (real.ok) {
-                EditorScreen own = screen;
-                own.width = real.source_width;
-                own.height = real.source_height;
-                own.part = PartState{};
-                own.keys = editor_hints(shown_settings.keys, own.width, own.height, own.aspect, own.part, true);
-                TestCanvas canvas(1920, 1080);
-                canvas.photo = &real;
-                draw_editor(test_painter(canvas, gdi, true), 1920.0f, 1080.0f, own);
-                Decoded picture;
-                picture.width = 1920;
-                picture.height = 1080;
-                picture.rgba = canvas.rgba;
-                std::wstring path = argv[2];
-                path += L".window-photo.png";
-                check(save_png(factory.Get(), path, picture), "the window painted with the given photo");
+                // As 1.7.0 shows it, then with the screens' choice (1.8.0).
+                for (int target = -1; target < kTargets; ++target) {
+                    EditorScreen own = screen;
+                    own.width = real.source_width;
+                    own.height = real.source_height;
+                    own.part = PartState{};
+                    own.screens = target >= 0;
+                    own.target = std::max(target, 0);
+                    // With the screens' choice, the home screen 25 % darker (1.8.0).
+                    own.dim[kHomeScreen] = target >= 0 ? 0.25 : 0.0;
+                    own.keys = editor_hints(shown_settings.keys, own.width, own.height,
+                                            target_aspect(own.target, own.aspect), own.part, true);
+                    TestCanvas canvas(1920, 1080);
+                    canvas.photo = &real;
+                    draw_editor(test_painter(canvas, gdi, true), 1920.0f, 1080.0f, own);
+                    Decoded picture;
+                    picture.width = 1920;
+                    picture.height = 1080;
+                    picture.rgba = canvas.rgba;
+                    std::wstring path = argv[2];
+                    path += target < 0                ? L".window-photo.png"
+                            : target == kHomeScreen  ? L".window-photo-home.png"
+                            : target == kLockScreen  ? L".window-photo-lock.png"
+                                                     : L".window-photo-both.png";
+                    check(save_png(factory.Get(), path, picture), "the window painted with the given photo");
+                }
             }
         }
 
@@ -5973,6 +7450,27 @@ int wmain(int argc, wchar_t** argv)
             out = pad_frame(g2, in, true, false, pressed, used);
             check(stick_held && stick_still && stick_new && out.y == 0.9 && !used,
                   "the right stick pushed from before moves nothing until back; a new push moves (and is used once)");
+            // (1.8.0) A trigger pressed when the window opens (a pedal resting
+            // pressed), then let go; the other pressed anew.
+            PadFrames t2;
+            in = PadRead{};
+            in.rt = 1.0;
+            out = pad_frame(t2, in, false, false, pressed, used);
+            const bool trigger_held = out.rt == 0.0 && !used;
+            out = pad_frame(t2, in, true, false, pressed, used);
+            const bool trigger_still = out.rt == 0.0 && !used;
+            in.lt = 0.7;
+            out = pad_frame(t2, in, true, false, pressed, used);
+            const bool other_new = out.lt == 0.7 && out.rt == 0.0 && used;
+            in.rt = 0.0;
+            (void)pad_frame(t2, in, true, false, pressed, used);
+            in.rt = 0.6;
+            out = pad_frame(t2, in, true, false, pressed, used);
+            const bool trigger_new = out.rt == 0.6 && used;
+            out = pad_frame(t2, in, true, true, pressed, used);
+            check(trigger_held && trigger_still && other_new && trigger_new && out.lt == 0.0 && out.rt == 0.0 && !used,
+                  "a trigger pressed from before does nothing until let go; one pressed anew works (and is used once); "
+                  "nothing while VISE's menu has the controller");
         }
 
         XINPUT_STATE probe{};
@@ -6039,6 +7537,8 @@ int wmain(int argc, wchar_t** argv)
         check(got == ERROR_SUCCESS && pad_state.Gamepad.wButtons == kDown, "let go and clicked again: all of it");
         g_fake_buttons = XINPUT_GAMEPAD_Y;
         g_fake_rx = 0;
+        const bool y_held = read_pads().held;
+        g_fake_buttons = XINPUT_GAMEPAD_START;
         g_fake_lx = 30000;
         g_fake_lt = 255;
         const bool other = !read_pads().held;
@@ -6050,8 +7550,9 @@ int wmain(int argc, wchar_t** argv)
         g_fake_rx = 0;
         g_fake_lx = 0;
         g_fake_lt = 0;
-        check(other && b && rs && !read_pads().held,
-              "held once it closes: the window's buttons and the right stick, not Y, the left stick or a trigger");
+        check(other && b && y_held && rs && !read_pads().held,
+              "held once it closes: the window's buttons (Y too, since 1.8.0) and the right stick, not Start, the "
+              "left stick or a trigger");
         // VISE's menu keeps the controller's buttons (its stand-in says which).
         const bool vise_none = !pad_taken_by_vise();
         g_pad_mask.store(&fake_mask);

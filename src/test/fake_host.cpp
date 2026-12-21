@@ -94,6 +94,103 @@ vise_status_t VISE_CALL host_unregister_tick(void*, vise_handle_t handle)
     return VISE_OK;
 }
 
+// VISE's events (ABI 1.3, 1.8.0 test): the plugin's subscriptions, and what
+// it emits.
+struct Subscription {
+    std::string name;
+    vise_event_fn fn = nullptr;
+    void* user = nullptr;
+    uint32_t id = 0;
+    bool on = false;
+};
+std::vector<Subscription> g_subs;
+struct Emitted {
+    std::string name, payload;
+    uint32_t flags = 0;
+};
+std::vector<Emitted> g_emitted;
+uint32_t g_next_sub = 1;
+
+vise_status_t VISE_CALL host_subscribe_event(void*, vise_str_view_t name, vise_event_fn fn, void* user,
+                                             vise_handle_t* out)
+{
+    if (!fn || !out || !name.data || !name.len)
+        return VISE_ERR_INVALID_ARG;
+    g_subs.push_back({std::string(name.data, name.len), fn, user, g_next_sub, true});
+    out->id = g_next_sub++;
+    out->generation = 1;
+    return VISE_OK;
+}
+
+vise_status_t VISE_CALL host_unsubscribe_event(void*, vise_handle_t handle)
+{
+    for (auto& s : g_subs) {
+        if (s.id == handle.id && s.on) {
+            s.on = false;
+            return VISE_OK;
+        }
+    }
+    return VISE_ERR_NOT_FOUND;
+}
+
+vise_status_t VISE_CALL host_emit_event(void*, vise_str_view_t name, vise_str_view_t payload, uint32_t flags)
+{
+    if (!name.data || !name.len)
+        return VISE_ERR_INVALID_ARG;
+    g_emitted.push_back({std::string(name.data, name.len),
+                         payload.data ? std::string(payload.data, payload.len) : std::string(), flags});
+    std::printf("  [event out] %s %s (flags %u)\n", g_emitted.back().name.c_str(), g_emitted.back().payload.c_str(),
+                flags);
+    return VISE_OK;
+}
+
+// Another mod's event, as VISE delivers it: to each subscription of its name.
+int deliver(const char* name, const char* payload)
+{
+    int n = 0;
+    for (const auto& s : g_subs) {
+        if (s.on && s.name == name) {
+            s.fn(s.user, {name, std::strlen(name)}, {payload, std::strlen(payload)});
+            ++n;
+        }
+    }
+    std::printf("  [event in] %s %s (%d listening)\n", name, payload, n);
+    return n;
+}
+
+int listening(const char* name)
+{
+    int n = 0;
+    for (const auto& s : g_subs)
+        n += s.on && s.name == name ? 1 : 0;
+    return n;
+}
+
+int listening_any()
+{
+    int n = 0;
+    for (const auto& s : g_subs)
+        n += s.on ? 1 : 0;
+    return n;
+}
+
+std::size_t sent_count(const char* name)
+{
+    std::size_t n = 0;
+    for (const auto& e : g_emitted)
+        n += e.name == name ? 1 : 0;
+    return n;
+}
+
+const Emitted* last_sent(const char* name)
+{
+    for (auto it = g_emitted.rbegin(); it != g_emitted.rend(); ++it) {
+        if (it->name == name)
+            return &*it;
+    }
+    return nullptr;
+}
+
 template <typename T> T get(HMODULE m, const char* name)
 {
     return reinterpret_cast<T>(GetProcAddress(m, name));
@@ -810,6 +907,252 @@ int main(int argc, char** argv)
     check(wallpaper() == kOwnB, "12: another wallpaper chosen still takes the photo's place");
     shutdown(&host);
     no_screen(0);
+
+    // --- 13 (1.8.0, 2.0.0): the lock screen's script: lock_screen, the phone's home, the photo ---
+    auto has_picture = get<int (*)(const char*)>(core, "fake_has");
+    auto last_name = get<const char* (*)()>(core, "fake_last_name");
+    auto tips = get<int (*)()>(core, "fake_tips");
+    auto last_light = get<double (*)()>(core, "fake_last_light");
+    check(has_picture != nullptr && last_name != nullptr && tips != nullptr && last_light != nullptr,
+          "13: the stand-in core says which pictures it holds, and how light the last one is");
+    {
+        constexpr char kLockEvent[] = "phone_wallpaper:lock_screen";
+        constexpr char kSettingsEvent[] = "phone_wallpaper:settings";
+        constexpr char kHomeEvent[] = "phone_wallpaper:home";
+        constexpr char kHello[] = "phone_wallpaper:hello";
+        constexpr char kHello200[] = "{\"version\":\"2.0.0\",\"wallpaper\":1}";
+        host.subscribe_event = &host_subscribe_event;
+        host.unsubscribe_event = &host_unsubscribe_event;
+        host.emit_event = &host_emit_event;
+        const std::string lock_lines = "lock=camera:5001\r\nlock_stamp=" + std::to_string(taken_ticks) +
+                                       "\r\nlock_zoom=1.000\r\nlock_x=0.000\r\nlock_y=0.000\r\ntarget=lock\r\n";
+        write_text(state_path, photo_state + lock_lines);
+        open(0);
+        screen(0, -1, 0, 0);
+        g_log.clear();
+        g_emitted.clear();
+        info = {};
+        check(init(&host, &info) == VISE_OK, "13: init ok (with VISE's events)");
+        check(listening(kHello) == 1 && listening_any() == 1,
+              "13: the plugin listens for its lock screen script's hello, and for nothing else");
+        check(has(g_log, "the lock screen: on, a photo for it offered once its script says hello") &&
+                  has(g_log, ", the lock screen's 'camera:5001'"),
+              "13: the log says the lock screen is on, that its photo waits for its script, and names the photo");
+        const std::string ini_text = read_text(ini_path);
+        check(has(ini_text, "\r\nlock_screen=1\r\n\r\n; lock_screen_photo:") &&
+                  has(ini_text, "\r\nlock_screen_photo=1\r\n") && !has(ini_text, "Phone Lock Screen"),
+              "13: the settings file has lock_screen, then lock_screen_photo");
+        run(1.0);
+        const Emitted* setting = last_sent(kSettingsEvent);
+        check(sent_count(kSettingsEvent) == 1 && setting && setting->payload == "{\"lock_screen\":true}" &&
+                  (setting->flags & VISE_EVENT_EMIT_DEFERRED) != 0,
+              "13: its script is told lock_screen once at the start (deferred)");
+        // The phone's home, as VISE's log gives it: its script is told where (2.0.0).
+        core_logs_home(g_home_b);
+        run(0.3);
+        char want_home[64];
+        std::snprintf(want_home, sizeof want_home, "{\"home\":\"0x%016llX\",\"n\":",
+                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(g_home_b)));
+        const Emitted* home = last_sent(kHomeEvent);
+        check(home && home->payload.rfind(want_home, 0) == 0 && home->payload.back() == '}' &&
+                  (home->flags & VISE_EVENT_EMIT_DEFERRED) != 0 &&
+                  has(g_log, "the lock screen's script was told where the phone's home is (for its reminders)"),
+              "13: a home logged: its script is told where it is (deferred), and the log says so");
+        const std::size_t homes0 = sent_count(kHomeEvent);
+        run(0.5);
+        check(sent_count(kHomeEvent) == homes0, "13: told once a home");
+        const int tips0 = tips();
+        // a) A script of another version that can't show a photo: none offered, a warning;
+        // lock_screen and the home told again (its hello: it may have just loaded).
+        const std::size_t settings_a = sent_count(kSettingsEvent);
+        check(deliver(kHello, "{\"version\":\"1.9.9\"}") == 1, "13a: a hello of another version delivered");
+        run(1.0);
+        check(has(g_log, "the lock screen's script is 1.9.9, this plugin 2.0.0: put in both from the same FramedVI") &&
+                  has(g_log, "the lock screen's script is running but can't show a photo") &&
+                  sent_count(kLockEvent) == 0 && !has_picture("phone_wallpaper_lock"),
+              "13a: no photo offered, nothing sent of one, no picture; the versions logged");
+        home = last_sent(kHomeEvent);
+        check(sent_count(kSettingsEvent) == settings_a + 1 && sent_count(kHomeEvent) == homes0 + 1 && home &&
+                  home->payload.rfind(want_home, 0) == 0,
+              "13a: after its hello: lock_screen and the home again");
+        // b) 2.0.0: the photo from the last run, cut to the lock screen's shape, and its script told.
+        const int rgba_b = rgba_calls();
+        g_log.clear();
+        check(deliver(kHello, kHello200) == 1, "13b: a hello of 2.0.0 delivered");
+        run(1.0);
+        char want[200];
+        std::snprintf(want, sizeof want,
+                      "{\"photo\":true,\"key\":\"0x%016llX\",\"name\":\"phone_wallpaper_lock\",\"width\":307,"
+                      "\"height\":536,\"dim\":0.30}",
+                      static_cast<unsigned long long>(key_for("phone_wallpaper_lock")));
+        const Emitted* told = last_sent(kLockEvent);
+        check(has(g_log, "the lock screen's script is running: the wallpaper window offers the lock screen") &&
+                  !has(g_log, "put in both from the same") && has_picture("phone_wallpaper_lock") &&
+                  rgba_calls() == rgba_b + 1 && std::string(last_name()) == "phone_wallpaper_lock" &&
+                  last_w() == 307 && last_h() == 536,
+              "13b: the lock screen's photo from the last run is read, cut to its shape (307x536 of 960x536)");
+        check(told && told->payload == want && (told->flags & VISE_EVENT_EMIT_DEFERRED) != 0,
+              "13b: its script is told the picture's key and name (deferred)");
+        check(sent_count(kLockEvent) == 1, "13b: told once, when the photo is ready (not of its own background first)");
+        check(has(g_log, "lock screen: 'camera:5001' (307x536 from 960x536), set again from the last run") &&
+                  tips() == tips0,
+              "13b: logged, with no tip");
+        // c) Its script again (reloaded): told again, the photo not read again.
+        const std::size_t sent_c = sent_count(kLockEvent);
+        const std::size_t settings_c = sent_count(kSettingsEvent);
+        deliver(kHello, "{ \"wallpaper\" : 1, \"version\" : \"2.0.0\" }");
+        run(0.5);
+        told = last_sent(kLockEvent);
+        check(sent_count(kLockEvent) == sent_c + 1 && told && told->payload == want && rgba_calls() == rgba_b + 1 &&
+                  sent_count(kSettingsEvent) == settings_c + 1,
+              "13c: a hello again (its script reloaded): told again, nothing read again");
+        // d) lock_screen_photo off in the settings (as Manage Mods writes it): its own background at once.
+        const std::string ini_on = read_text(ini_path);
+        std::string ini_off = ini_on;
+        ini_off.replace(ini_off.find("lock_screen_photo=1"), std::strlen("lock_screen_photo=1"), "lock_screen_photo=0");
+        Sleep(30);
+        write_text(ini_path, ini_off);
+        run(1.0);
+        told = last_sent(kLockEvent);
+        check(told && told->payload == "{\"photo\":false}" &&
+                  has(g_log, "lock_screen_photo read again from PhoneWallpaper.ini: off") &&
+                  has(g_log, "the lock screen shows its own background (lock_screen_photo is off)") &&
+                  has_picture("phone_wallpaper_lock"),
+              "13d: lock_screen_photo off: the lock screen's own background at once; the picture kept");
+        // e) On again: the photo again, not read again.
+        Sleep(30);
+        write_text(ini_path, ini_on);
+        run(1.0);
+        told = last_sent(kLockEvent);
+        check(told && told->payload == want && has(g_log, "lock_screen_photo read again from PhoneWallpaper.ini: on") &&
+                  rgba_calls() == rgba_b + 1,
+              "13e: on again: the photo again, without reading it again");
+        // f) lock_screen off in the settings (as Manage Mods writes it): its script told at once.
+        const std::size_t sent_f = sent_count(kLockEvent);
+        std::string ini_screen_off = ini_on;
+        ini_screen_off.replace(ini_screen_off.find("\r\nlock_screen=1"), std::strlen("\r\nlock_screen=1"),
+                               "\r\nlock_screen=0");
+        Sleep(30);
+        write_text(ini_path, ini_screen_off);
+        run(1.0);
+        setting = last_sent(kSettingsEvent);
+        check(setting && setting->payload == "{\"lock_screen\":false}" &&
+                  has(g_log, "lock_screen read again from PhoneWallpaper.ini: off") && sent_count(kLockEvent) == sent_f,
+              "13f: lock_screen off: its script told at once; the photo's event not sent again");
+        Sleep(30);
+        write_text(ini_path, ini_on);
+        run(1.0);
+        setting = last_sent(kSettingsEvent);
+        check(setting && setting->payload == "{\"lock_screen\":true}" &&
+                  has(g_log, "lock_screen read again from PhoneWallpaper.ini: on"),
+              "13f: on again: told at once");
+        shutdown(&host);
+        check(listening_any() == 0, "13: shutdown stops listening");
+        // g) The lock screen's photo gone; a photo for the home screen only.
+        write_text(state_path, photo_state + "lock=camera:9999\r\nlock_stamp=1\r\n");
+        g_log.clear();
+        g_emitted.clear();
+        info = {};
+        check(init(&host, &info) == VISE_OK, "13g: init ok");
+        run(0.5);
+        const int rgba_g = rgba_calls();
+        deliver(kHello, kHello200);
+        run(1.0);
+        told = last_sent(kLockEvent);
+        check(has(g_log, "'camera:9999' is gone; the lock screen keeps its own background") && told &&
+                  told->payload == "{\"photo\":false}" && rgba_calls() == rgba_g,
+              "13g: the lock screen's photo gone: logged, and its own background");
+        check(has(read_text(state_path), "lock=camera:9999"), "13g: the choice is kept (the photo may come back)");
+        shutdown(&host);
+        // h) lock_screen_photo off at start: no picture read until it is turned on.
+        write_text(state_path, photo_state + lock_lines);
+        write_text(ini_path, ini_off);
+        g_log.clear();
+        g_emitted.clear();
+        info = {};
+        check(init(&host, &info) == VISE_OK, "13h: init ok (lock_screen_photo off)");
+        check(has(g_log, "(lock_screen_photo is off)"), "13h: the log says it is off");
+        run(0.5);
+        const int rgba_h = rgba_calls();
+        deliver(kHello, kHello200);
+        run(1.0);
+        told = last_sent(kLockEvent);
+        check(told && told->payload == "{\"photo\":false}" && rgba_calls() == rgba_h,
+              "13h: off at start: its own background, the photo not read");
+        Sleep(30);
+        write_text(ini_path, ini_on);
+        run(1.5);
+        told = last_sent(kLockEvent);
+        check(told && told->payload == want && rgba_calls() == rgba_h + 1,
+              "13h: turned on: the photo is read and shown");
+        shutdown(&host);
+        // i) The lock screen's darkness (1.8.0) from the last run: its script is told
+        // how strong to draw its black; the picture itself is not darkened.
+        double lock_light[2] = {};
+        for (const int i : {0, 1}) {
+            write_text(state_path, photo_state + lock_lines + (i ? "lock_dim=0.55\r\n" : "lock_dim=0\r\n"));
+            g_log.clear();
+            g_emitted.clear();
+            info = {};
+            check(init(&host, &info) == VISE_OK, "13i: init ok");
+            run(0.5);
+            deliver(kHello, kHello200);
+            run(1.0);
+            told = last_sent(kLockEvent);
+            lock_light[i] = last_light();
+            const char* const dim_json = i ? ",\"dim\":0.55}" : ",\"dim\":0.00}";
+            check(told && told->payload.size() > std::strlen(dim_json) &&
+                      told->payload.compare(told->payload.size() - std::strlen(dim_json), std::string::npos,
+                                            dim_json) == 0 &&
+                      has(g_log, i ? "(307x536, darkness 55%)" : "(307x536, darkness 0%)"),
+                  i ? "13i: lock_dim=0.55: its script is told \"dim\":0.55, and the log says 55%"
+                    : "13i: lock_dim=0: told \"dim\":0.00 (no black at all)");
+            shutdown(&host);
+        }
+        check(lock_light[0] > 20.0 && std::abs(lock_light[1] - lock_light[0]) < 0.01,
+              "13i: the lock screen's picture is the same either way (its script darkens it)");
+        // j) lock_screen off at start (2.0.0): logged, and its script told so first.
+        write_text(ini_path, ini_screen_off);
+        g_log.clear();
+        g_emitted.clear();
+        info = {};
+        check(init(&host, &info) == VISE_OK, "13j: init ok (lock_screen off)");
+        run(0.5);
+        setting = last_sent(kSettingsEvent);
+        check(has(g_log, "the lock screen: off (lock_screen)") && sent_count(kSettingsEvent) == 1 && setting &&
+                  setting->payload == "{\"lock_screen\":false}",
+              "13j: off at start: logged, and its script told so");
+        shutdown(&host);
+        write_text(ini_path, ini_on);
+        host.subscribe_event = nullptr;
+        host.unsubscribe_event = nullptr;
+        host.emit_event = nullptr;
+    }
+
+    // --- 14 (1.8.0): the home screen's darkness, from the last run: the photo itself darker ---
+    {
+        double light[2] = {};
+        for (const int i : {0, 1}) {
+            write_text(state_path, photo_state_with("own=0x1111222233334444\r\n") + (i ? "dim=0.50\r\n" : ""));
+            open(0);
+            g_log.clear();
+            info = {};
+            check(init(&host, &info) == VISE_OK, "14: init ok");
+            const int sets14 = wallpaper_sets();
+            core_logs_home(g_home_b);
+            open(1);
+            run(0.5);
+            check(wallpaper_sets() == sets14 + 1 && last_w() == 343 && last_h() == 536,
+                  "14: the photo set again from the last run");
+            light[i] = last_light();
+            if (i)
+                check(has(g_log, "'camera:5001' (343x536 from 960x536, darkness 50%), set again from the last run"),
+                      "14: logged with its darkness");
+            shutdown(&host);
+        }
+        check(light[0] > 20.0 && std::abs(light[1] / light[0] - 0.5) < 0.02,
+              "14: dim=0.50: the home screen's photo half as light");
+    }
 
     std::printf("%s (%d failed)\n", failures ? "FAILED" : "all passed", failures);
     return failures ? 1 : 0;

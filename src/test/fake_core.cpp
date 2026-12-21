@@ -22,6 +22,7 @@ struct Fake {
     int wallpaper_sets = 0;
     int rgba_calls = 0;
     uint32_t last_w = 0, last_h = 0;
+    double last_light = 0.0;      // the last picture's red, green and blue, on average (1.8.0 test)
     std::string last_name;
     std::vector<uint64_t> live;   // pictures inserted and not released
     std::vector<std::pair<uint64_t, int>> release_tries;
@@ -115,6 +116,10 @@ vise_status_t VISE_CALL picture_rgba(void*, const char* name, uint32_t w, uint32
     g.last_w = w;
     g.last_h = h;
     g.last_name = name;
+    double sum = 0.0;
+    for (size_t i = 0; i + 3 < len; i += 4)
+        sum += pixels[i] + pixels[i + 1] + pixels[i + 2];
+    g.last_light = sum / (3.0 * w * h);
     const uint64_t key = key_for(name);
     // As VISE: a picture loaded again under its name keeps its key and slot.
     if (std::find(g.live.begin(), g.live.end(), key) == g.live.end())
@@ -202,12 +207,18 @@ extern "C" __declspec(dllexport) int fake_wallpaper_sets() { return g.wallpaper_
 extern "C" __declspec(dllexport) int fake_rgba_calls() { return g.rgba_calls; }
 extern "C" __declspec(dllexport) uint32_t fake_last_w() { return g.last_w; }
 extern "C" __declspec(dllexport) uint32_t fake_last_h() { return g.last_h; }
+extern "C" __declspec(dllexport) double fake_last_light() { return g.last_light; }
 extern "C" __declspec(dllexport) const char* fake_last_name() { return g.last_name.c_str(); }
 extern "C" __declspec(dllexport) int fake_live() { return static_cast<int>(g.live.size()); }
 extern "C" __declspec(dllexport) int fake_tips() { return g.tips; }
 extern "C" __declspec(dllexport) const char* fake_last_tip() { return g.last_tip.c_str(); }
 extern "C" __declspec(dllexport) uint32_t fake_app_id() { return g.app_id; }
 extern "C" __declspec(dllexport) uint64_t fake_key_for(const char* name) { return key_for(name); }
+// Whether a picture of this name is held (1.8.0 test: the lock screen's).
+extern "C" __declspec(dllexport) int fake_has(const char* name)
+{
+    return std::find(g.live.begin(), g.live.end(), key_for(name)) != g.live.end() ? 1 : 0;
+}
 // The phone's screen state (1.5.2 test): the home there, the focused slot and
 // tile (-1 and 0: none), an overlay drawn; and whether the table has the call.
 extern "C" __declspec(dllexport) void fake_screen(int home_active, int slot, uint32_t tile, int overlay)

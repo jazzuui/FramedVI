@@ -14,7 +14,7 @@
 //    the mods folder (LARP_MODS_DIR, or %LOCALAPPDATA%\larp\mods):
 //
 //      [mod]
-//      name=Phone Wallpaper
+//      name=FramedVI
 //      version=1.5.0
 //      about=What the mod does, in a sentence or two.
 //      file=PhoneWallpaper.ini     ; its settings file, beside this one
