@@ -4,8 +4,8 @@
 -- Taking the phone out shows a lock screen on the phone's own screen: the game's time, the
 -- weather now and for the next hours, and the phone's reminders. Up again opens the phone as
 -- usual, Back puts it away. Enter, Space or A lists the reminders (again: back). Up twice
--- quickly opens the phone's home straight away, and so does Up held for a second (the game
--- does nothing for a held Up, so this script taps the game's phone button for the player).
+-- quickly opens the phone's home straight away. A held Up is left to the game (its WAiNK
+-- scanner).
 --
 -- The lock screen shows only when the player takes the phone out (Up on the keyboard, up on the
 -- d-pad, or the game's phone button, a few seconds before at most): a phone the game brings out
@@ -21,7 +21,7 @@
 -- A photo behind it: the plugin (the wallpaper window's Lock screen choice) sends a picture it
 -- holds, cut to the screen's shape (event framedvi:lock_screen), after this script's
 -- hello says it can show one (wallpaper = 1). The photo is darkened so the text stays readable.
-local VERSION = "2.0.1"
+local VERSION = "2.0.3"
 local DEBUG = false -- true: log each step of the lock (for tests)
 
 local D = require("ui_kit_draw")
@@ -46,14 +46,12 @@ local PRESS_WINDOW = 6.0 -- the phone must come out this soon after the player's
 local LATE_MAX = 1.5 -- the phone came out again while the last lock was still closing: lock it
                      -- once that is done, if it is this soon
 local DOUBLE_TAP = 0.4 -- Up twice within this while the phone is away: its home, no lock screen
-local HOLD = 1.0 -- Up held this long while the phone is away: the phone comes out on its home
-local HOLD_MAX = 4.0 -- still held this long after that: the player wants something else, no phone
-local TAP = 0.07 -- how long the tap given to the game for a hold keeps the phone button down
 local ECHO = 0.25 -- the game reads a press VISE saw this soon after it, or sooner
 local UP_STUCK = 2.0 -- VISE reading Up as down this long: a key-up lost; the game's presses count again
 local HOME_WAIT = 1.0 -- how long the phone's home may take to come up
 local REFRESH = 1.0 -- seconds between reads of the clock, weather and reminders
 local PRESS_GAP = 0.25 -- one press can come twice (the key, then the game's action): count it once
+local COPY = 0.15 -- Up's key and the d-pad's up from one press, this far apart at most (see up_press)
 local FORECAST_HOURS = 4
 local TOKEN = 0x4C4F434B -- "LOCK": our claim on the phone's home (VISE pauses its page turns)
 
@@ -639,12 +637,10 @@ end
 local state = "idle" -- "waiting" (phone out, home not up yet), "locked", "giving_back", "settling"
 local pressed_at = -10 -- the player's last press of Up while the phone was away
 local pressed_twice = false -- that press came right after another: the home, no lock screen
-local prev_press_at = -10 -- the press before that one
-local hold_from = nil -- while the phone is away and the game reads Up held: since when
-local hold_done = false -- this hold was acted on, or doesn't count: nothing more until Up is let go
-local tap = nil -- the tap being given to the game for a hold
-local held_open_at = -10 -- when that tap went in
 local raw_up_at, raw_seen_at = -10, -10 -- VISE's last press of Up, and when it last saw Up down
+local owed = { key = 0, pad = 0 } -- edges one reading still owes for presses the other one counted
+local owed_until = { key = -10, pad = -10 }
+local counted_at = -10 -- the last press up_press counted
 local game_was_down = false -- the game's up or phone button was down on the last tick
 local lock_wanted = nil -- when the phone came out by the player's press, until the lock starts
 local covered = false -- the lock being taken off was on the phone's screen (its controls are ours)
@@ -709,98 +705,37 @@ local function block()
 	for _, c in BLOCK do call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, c, false) end
 end
 
--- The game's phone button for the next frame: 1 down, 0 up, as a pad would set it.
-local function phone_button_next(v)
-	local ok = try("PAD::SET_CONTROL_VALUE_NEXT_FRAME", "i32,u32,f32->b", 0, PHONE_CONTROL, v)
-	if tap and not tap.said then
-		tap.said = true
-		debug("the game took the phone button's value: " .. tostring(ok))
+-- One press of Up from VISE's two readings of it: the key and the d-pad's up. With no
+-- controller connected, VISE 0.9.5 and later also read the d-pad through the game's own input
+-- (its GameInput fallback), and VODKA gives the game the keyboard's Up as the d-pad's up: one
+-- key press then comes from both readings, in one tick or a frame or two apart. Counted twice,
+-- one press would read as Up twice (no lock screen). So each press counted from one reading
+-- is owed one edge from the other within COPY, and that edge is not counted.
+-- Two quick presses are still two: each owes only its own.
+local function up_press(t, key, pad)
+	if t > owed_until.key then owed.key = 0 end
+	if t > owed_until.pad then owed.pad = 0 end
+	if not key and not pad then return false end
+	if key and pad then
+		-- One press read both ways at once; or a new press while the other reading still owes
+		-- one for the last: that one is paid now and the new press owes its own.
+		if owed.pad > 0 then owed_until.pad = t + COPY end
+		if owed.key > 0 then owed_until.key = t + COPY end
+		counted_at = t
+		return true
 	end
-end
-
--- Whether the player could take the phone out now: in control, and the screen not faded out.
--- A check the game can't answer doesn't stop it.
-local function player_free()
-	if try("CAMERA::IS_SCREEN_FADED_OUT", "->b") == true then return false end
-	local id = try("PLAYER::PLAYER_ID", "->u64")
-	return type(id) ~= "number" or try("PLAYER::IS_PLAYER_CONTROL_ON", "i32->b", id) ~= false
-end
-
--- Up held for a second while the phone is away. The game takes the phone out on a tap only
--- and does nothing for a held Up (0.3 and 0.8 s presses, tests 9 and 10), so this taps the
--- game's phone button for the player: the phone comes out, on its home. The hold is read
--- through the game's own controls, so whatever keeps Up from the game (a menu, another mod)
--- keeps it from this too. `phys`: Up still held, as read where the tap doesn't reach.
-local function hold_tick(t, dt, in_hand, phys, phone_held, game_down)
-	local s = tap
-	if s then
-		s.step += 1
-		if s.mode == "probe" then
-			-- First the game is told the button is up while the player still holds it: if it
-			-- takes that, the tap goes in now; if not, once the player lets go.
-			phone_button_next(0)
-			if s.step >= 3 then
-				if phone_held then
-					s.mode = "wait"
-					debug("the game still reads the phone button held: the tap waits for Up to be let go")
-				else
-					s.mode, s.step, s.at = "down", 0, t
-				end
-			end
-		elseif s.mode == "wait" then
-			if not phys and not phone_held then
-				s.mode, s.step, s.at = "down", 0, t
-			elseif t - s.from > HOLD_MAX then
-				tap = nil
-				debug("Up held on too long: no phone")
-			end
-		elseif s.mode == "down" then
-			if s.step == 1 then
-				held_open_at = t
-				debug("Up held for a second: the phone button tapped")
-			end
-			phone_button_next(1)
-			if s.step >= 3 and t - s.at >= TAP then s.mode, s.at = "up", t end
-		else
-			-- up again, and kept up while the player still holds Up (and a moment after), so
-			-- the rest of the hold is no second press
-			phone_button_next(0)
-			if phys then s.at = t end
-			if t - s.at >= 0.2 or t - s.from > HOLD_MAX then tap = nil end
-		end
-		if tap and in_hand and (s.mode == "probe" or s.mode == "wait") then
-			tap = nil -- out for something else (a call): no tap
-		end
-		return
+	local from, other = "key", "pad"
+	if pad then from, other = "pad", "key" end
+	if owed[from] > 0 then
+		owed[from] -= 1
+		debug(string.format("Up from the %s %.0f ms after the %s's: the same press", from == "pad" and "d-pad" or "key",
+			(t - counted_at) * 1000, other == "pad" and "d-pad" or "key"))
+		return false
 	end
-	if not game_down then
-		hold_from, hold_done = nil, false
-		return
-	end
-	if hold_done then return end
-	if in_hand or state ~= "idle" or lock_wanted or not enabled or dt > 0.25 then
-		hold_from, hold_done = nil, true -- not one that counts: nothing until Up is let go
-		return
-	end
-	if not hold_from then
-		hold_from = t
-		-- A press before this one may still be bringing the phone out (it can take the game a
-		-- few seconds): a tap now could put that phone away again, so this hold doesn't count.
-		local earlier = pressed_at <= t - 0.2 and pressed_at or prev_press_at
-		if t - earlier <= PRESS_WINDOW then
-			hold_done = true
-			debug(string.format("Up down %.2f s after another press: not a hold", t - earlier))
-		end
-		return
-	end
-	if t - hold_from < HOLD then return end
-	hold_done = true
-	if on_call() or not player_free() then
-		debug("Up held, but the phone can't come out now")
-		return
-	end
-	debug("Up held for a second (the game reads: phone button " .. tostring(phone_held) .. ", up " .. tostring(phys) .. ")")
-	tap = { mode = "probe", step = 0, at = t, from = t }
+	owed[other] += 1
+	owed_until[other] = t + COPY
+	counted_at = t
+	return true
 end
 
 local function unlock(why)
@@ -835,8 +770,9 @@ local function tick(dt)
 	-- down. The game reads the same press a frame or more later, through its own up and phone
 	-- button: those count only for a pad or key VISE doesn't read (VODKA's scripted pad, say),
 	-- and not while VISE sees Up down or has just seen it. So two quick presses are two, and a
-	-- press still held when the phone comes out is one.
-	local raw_up = vise.input.just_pressed("UP") or vise.input.pad_just_pressed("DPAD_UP")
+	-- press still held when the phone comes out is one. A key press VISE also reads as the
+	-- d-pad's (no controller connected) is one press too (up_press).
+	local raw_up = up_press(t, vise.input.just_pressed("UP"), vise.input.pad_just_pressed("DPAD_UP"))
 	local raw_down = vise.input.is_down("UP") or vise.input.pad_is_down("DPAD_UP")
 	local game_down = held.up or phone_held
 	if raw_up then raw_up_at = t end
@@ -854,15 +790,12 @@ local function tick(dt)
 	-- twice quickly: the player wants the phone's home, not the lock screen.
 	if up and not in_hand then
 		pressed_twice = t - pressed_at <= DOUBLE_TAP
-		prev_press_at, pressed_at = pressed_at, t
+		pressed_at = t
 	end
-	hold_tick(t, dt, in_hand, raw_down or held.up, phone_held, game_down)
 	if in_hand and not was_in_hand then
 		-- out by the player's press, or by the game (a call, a mission): only the first is locked
 		local since = t - pressed_at
-		if t - held_open_at <= PRESS_WINDOW then
-			debug(string.format("phone out, %.2f s after the tap for Up held: no lock", t - held_open_at))
-		elseif since > PRESS_WINDOW then
+		if since > PRESS_WINDOW then
 			debug(string.format("phone out without a press (%.1f s since one): no lock", since))
 		elseif pressed_twice then
 			debug(string.format("phone out, %.2f s after Up twice: no lock", since))
@@ -872,7 +805,7 @@ local function tick(dt)
 			lock_wanted = t
 			debug(string.format("phone out, %.2f s after the press", since))
 		end
-		pressed_at, prev_press_at, pressed_twice, held_open_at = -10, -10, false, -10
+		pressed_at, pressed_twice = -10, false
 	end
 	-- Up again before the lock screen is up: the home it is.
 	if up and in_hand and lock_wanted then
@@ -984,7 +917,6 @@ vise.on_tick(function(dt)
 	if not ok then
 		if err ~= last_error then log("error: " .. tostring(err)) end
 		last_error = err
-		tap = nil
 		if state == "locked" or state == "waiting" then unlock("an error") end
 	end
 end)

@@ -14,15 +14,15 @@ A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1
 - The photo is cut to the phone screen's shape, never stretched, and a Darkness bar sets how dark it is. Your choice is set again the next time you play.
 - A wallpaper you pick in the phone's Settings app takes the photo's place.
 
-**[Download FramedVI 2.0.1](https://github.com/jazzuui/FramedVI/releases/latest)**
+**[Download FramedVI 2.0.3](https://github.com/jazzuui/FramedVI/releases/latest)**
 
 FramedVI was called Phone Wallpaper before 2.0.0. From 2.0.1 its files have the new name too (`FramedVI.asi`, `FramedVI.ini`); coming from an earlier version, see [Installing](#installing).
 
 ## What you need
 
 - A legal copy of the game's files: GTA VI for Xbox, build 1.0.2.1.
-- VODKA, which plays the game on PC. 2.0.1 and 2.0.0 were tested with VODKA 0.8.1.
-- VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. 2.0.1 and 2.0.0 were tested in the game with VISE 0.9.1, and the lock screen needs VISE 0.9.1, the version it was made with. 1.7.0 was tested in the game with VISE 0.9.1. 1.6.0 was tested in the game with VISE 0.9.0 (a build with the pause-menu fixes of [letilav0/VISE#356](https://github.com/letilav0/VISE/pull/356), which this plugin doesn't use). 1.5.2 was tested with VISE 0.9.0 and 0.7.0 as they come from [VISE's releases](https://github.com/letilav0/VISE/releases).
+- VODKA, which plays the game on PC. 2.0.0 to 2.0.3 were tested with VODKA 0.8.1.
+- VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. 2.0.3 and 2.0.2 were tested in the game with VISE 0.9.7, with the keyboard and no controller. 2.0.1 and 2.0.0 were tested in the game with VISE 0.9.1, and the lock screen needs VISE 0.9.1 or later. 1.7.0 was tested in the game with VISE 0.9.1. 1.6.0 was tested in the game with VISE 0.9.0 (a build with the pause-menu fixes of [letilav0/VISE#356](https://github.com/letilav0/VISE/pull/356), which this plugin doesn't use). 1.5.2 was tested with VISE 0.9.0 and 0.7.0 as they come from [VISE's releases](https://github.com/letilav0/VISE/releases).
 
 **No game files are shared in any of my mods**, and I don't support the use of illegally obtained game files.
 
@@ -33,12 +33,12 @@ FramedVI adds one file to VISE's `plugins` folder, and its lock screen (a script
 >
 > - It reads your camera photos from `%LOCALAPPDATA%\larp\data\7952987A\storage`, VODKA's usual data folder (or from under `LARP_DATA_DIR`, when that is set). A portable VODKA that keeps its `data` folder beside `vodka.exe` keeps the photos there, and the plugin won't find them.
 > - It keeps its settings in a `FramedVI` folder in VODKA's mods folder, which it makes itself. With the current launcher that is `%LOCALAPPDATA%\AmericasLauncher\sources\vodka\target\release\mods\FramedVI`, in the `mods` folder beside `plugins`. Older launcher builds, and VODKA started without the launcher, use `%LOCALAPPDATA%\larp\mods\FramedVI`.
-> - In `vise.log`, the line that starts `[FramedVI] v2.0.1 ready` names both folders.
+> - In `vise.log`, the line that starts `[FramedVI] v2.0.3 ready` names both folders.
 
 ## Installing
 
 1. Close the game.
-2. Download `FramedVI-2.0.1.zip` from the [latest release](https://github.com/jazzuui/FramedVI/releases/latest) and open it.
+2. Download `FramedVI-2.0.3.zip` from the [latest release](https://github.com/jazzuui/FramedVI/releases/latest) and open it.
 3. Copy the zip's `plugins` and `scripts` folders into the folder with `vodka.exe`. With the launcher, that folder is
 
    ```
@@ -111,18 +111,17 @@ Take the phone out (**Up**, or up on the D-pad) and its screen shows the lock sc
 | --- | --- |
 | Up again (D-pad up) | opens the phone's home, as usual |
 | Up twice quickly | opens the phone's home straight away |
-| Up held for a second | the same: the phone comes out on its home |
 | Space or Enter (X or A) | lists the reminders; again: back |
 | Down (D-pad down) | in the list: the next page |
 | Back (B) | puts the phone away |
 
 The lock screen shows only when you take the phone out yourself. When the game brings the phone out (a call, a mission), it opens as it always did, and a call that comes in while the lock screen is up unlocks the phone.
 
-The game itself does nothing when Up is held: it takes the phone out on a short press only. So after a second of holding, FramedVI presses the game's phone button once for you, only where a press of Up would take the phone out: not while a menu or another mod has the keys, and not while the phone is already on its way out.
+Holding Up is left to the game, which uses it for the WAiNK scanner.
 
 The game's own Reminders box stays on the phone's home screen: the home screen's layout comes from the game's files, and the lock screen leaves it as it is.
 
-`lock_screen=0` in `FramedVI.ini` (or Lock screen Off on the Manage Mods page) turns the lock screen off: the phone opens on its home, as it always did, and holding Up does nothing, as in the game itself. A change counts as soon as the file is saved; no restart needed.
+`lock_screen=0` in `FramedVI.ini` (or Lock screen Off on the Manage Mods page) turns the lock screen off: the phone opens on its home, as it always did. A change counts as soon as the file is saved; no restart needed.
 
 ## The game's own wallpapers
 
@@ -192,6 +191,14 @@ You need Visual Studio 2022 (or its Build Tools) with C++.
 `src\include` holds VISE's headers (`vise.h` and `vise\game_ui.hpp`, under VISE's license in `VISE-LICENSE.txt`) and `modsettings.hpp`, the small header the plugin uses to put its keys on the Manage Mods page.
 
 ## Changes
+
+**2.0.3**
+- Holding Up is left to the game. FramedVI used to open the phone's home when Up was held for a second, but the game uses a held Up for the WAiNK scanner, so that did nothing useful. Up twice quickly still opens the home straight away.
+- Update both files, `FramedVI.asi` and `scripts\framedvi_lock_screen.luau`: the plugin says in `vise.log` when the lock screen's script is from another version.
+
+**2.0.2**
+- The lock screen with VISE 0.9.5 and later: one press of Up on the keyboard counts as one. With no controller connected, these VISE versions read the keyboard's Up twice (as the key, and as the D-pad's up that VODKA makes of it for the game), so one press could count as Up twice: the phone came out on its home with no lock screen, and holding Up could fail to open the phone. Two quick presses are still Up twice.
+- Update both files, `FramedVI.asi` and `scripts\framedvi_lock_screen.luau`: the plugin says in `vise.log` when the lock screen's script is from another version.
 
 **2.0.1**
 - The files have the mod's name now: `FramedVI.asi`, the lock screen's `framedvi_lock_screen.luau` with its `framedvi_lock_screen` folder, and the `FramedVI` folder in VODKA's mods folder, with `FramedVI.ini`. Coming from an earlier version, delete `PhoneWallpaper.asi`, and 2.0.0's `phone_wallpaper_lock_screen.luau` with its folder (see [Installing](#installing)).

@@ -148,7 +148,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr const char* kVersion = "2.0.1";
+constexpr const char* kVersion = "2.0.3";
 // phone_home_background_01, the phone's first stock wallpaper: "the phone's
 // own" when the one the game shows was never read.
 constexpr uint64_t kStockWallpaper = 0xC58E8A5D46542B25ull;
@@ -4277,7 +4277,7 @@ void apply_ready(Plugin& p)
 // phone's screen (up to 2.0.0 that was Phone Lock Screen, a mod of its own,
 // with a plugin of its own for what this plugin now sends). The script says
 // hello once it runs (framedvi:hello,
-// {"version":"2.0.1","wallpaper":1}: it can show a photo). This plugin tells
+// {"version":"2.0.3","wallpaper":1}: it can show a photo). This plugin tells
 // it, at its first tick, again after each hello, and whenever they change:
 //   framedvi:settings {"lock_screen":true}: lock_screen in the
 //     settings (off: the phone opens on its home, as it always did);
