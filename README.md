@@ -24,7 +24,7 @@ FramedVI was called Phone Wallpaper before 2.0.0. From 2.0.1 its files have the 
 - VODKA, which plays the game on PC. 2.0.0 to 2.0.3 were tested with VODKA 0.8.1.
 - VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. 2.0.3 and 2.0.2 were tested in the game with VISE 0.9.7, with the keyboard and no controller. 2.0.1 and 2.0.0 were tested in the game with VISE 0.9.1, and the lock screen needs VISE 0.9.1 or later. 1.7.0 was tested in the game with VISE 0.9.1. 1.6.0 was tested in the game with VISE 0.9.0 (a build with the pause-menu fixes of [letilav0/VISE#356](https://github.com/letilav0/VISE/pull/356), which this plugin doesn't use). 1.5.2 was tested with VISE 0.9.0 and 0.7.0 as they come from [VISE's releases](https://github.com/letilav0/VISE/releases).
 
-**No game files are shared in any of my mods**, and I don't support the use of illegally obtained game files.
+**No game files are shared in any of my mods.**
 
 FramedVI adds one file to VISE's `plugins` folder, and its lock screen (a script and its picture) to VISE's `scripts` folder. It replaces none of VISE's files.
 
