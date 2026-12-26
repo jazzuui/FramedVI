@@ -1,6 +1,6 @@
 # FramedVI
 
-A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1, played on PC through VODKA). It puts the photos you take with the phone's camera on the phone's home screen and lock screen, and gives the phone a lock screen with the game's time, the weather and the phone's reminders.
+A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1, played on PC through VODKA). It puts the photos you take with the phone's camera, and your own pictures from a folder on your PC, on the phone's home screen and lock screen, and gives the phone a lock screen with the game's time, the weather and the phone's reminders.
 
 > [!WARNING]
 > FramedVI has been tested with one set of mods, and with a controller simulated through XInput (not yet with a physical one). It may not work with other mods, other versions of VODKA or VISE, or other keyboards and controllers. If something goes wrong, [remove it](#removing-it).
@@ -10,19 +10,20 @@ A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1
 *Left: the lock screen. Right: the home screen, after Up. Both from the game, with the same camera photo.*
 
 - **From the Gallery:** open one of your photos and press **P** (on a controller, click the right stick). A window opens where you choose the part of the photo the phone shows, and where it goes: the home screen, the lock screen or both. Press **Space** (or **A**) to set it.
+- **Your own pictures:** put them in the folder `Imported Photos` in your Pictures folder, and they show up as an album in the phone's Gallery. The same window sets them.
 - **The lock screen:** take the phone out and its screen shows the game's time, the weather now and for the next four hours, and the phone's reminders, over your photo. Press **Up** again to open the phone.
 - The photo is cut to the phone screen's shape, never stretched, and a Darkness bar sets how dark it is. Your choice is set again the next time you play.
 - A wallpaper you pick in the phone's Settings app takes the photo's place.
 
-**[Download FramedVI 2.0.3](https://github.com/jazzuui/FramedVI/releases/latest)**
+**[Download FramedVI 2.1.0](https://github.com/jazzuui/FramedVI/releases/latest)**
 
 FramedVI was called Phone Wallpaper before 2.0.0. From 2.0.1 its files have the new name too (`FramedVI.asi`, `FramedVI.ini`); coming from an earlier version, see [Installing](#installing).
 
 ## What you need
 
 - A legal copy of the game's files: GTA VI for Xbox, build 1.0.2.1.
-- VODKA, which plays the game on PC. 2.0.0 to 2.0.3 were tested with VODKA 0.8.1.
-- VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. 2.0.3 and 2.0.2 were tested in the game with VISE 0.9.7, with the keyboard and no controller. 2.0.1 and 2.0.0 were tested in the game with VISE 0.9.1, and the lock screen needs VISE 0.9.1 or later. 1.7.0 was tested in the game with VISE 0.9.1. 1.6.0 was tested in the game with VISE 0.9.0 (a build with the pause-menu fixes of [letilav0/VISE#356](https://github.com/letilav0/VISE/pull/356), which this plugin doesn't use). 1.5.2 was tested with VISE 0.9.0 and 0.7.0 as they come from [VISE's releases](https://github.com/letilav0/VISE/releases).
+- VODKA, which plays the game on PC. 2.0.0 to 2.1.0 were tested with VODKA 0.8.1.
+- VISE in VODKA's folder: `vise_core.dll` and a `plugins` folder beside `vodka.exe`. The Imported Photos album needs VISE 0.9.5 or later. 2.1.0 was tested in the game with VISE 0.9.7. 2.0.3 and 2.0.2 were tested in the game with VISE 0.9.7, with the keyboard and no controller. 2.0.1 and 2.0.0 were tested in the game with VISE 0.9.1, and the lock screen needs VISE 0.9.1 or later. 1.7.0 was tested in the game with VISE 0.9.1. 1.6.0 was tested in the game with VISE 0.9.0 (a build with the pause-menu fixes of [letilav0/VISE#356](https://github.com/letilav0/VISE/pull/356), which this plugin doesn't use). 1.5.2 was tested with VISE 0.9.0 and 0.7.0 as they come from [VISE's releases](https://github.com/letilav0/VISE/releases).
 
 **No game files are shared in any of my mods.**
 
@@ -33,12 +34,12 @@ FramedVI adds one file to VISE's `plugins` folder, and its lock screen (a script
 >
 > - It reads your camera photos from `%LOCALAPPDATA%\larp\data\7952987A\storage`, VODKA's usual data folder (or from under `LARP_DATA_DIR`, when that is set). A portable VODKA that keeps its `data` folder beside `vodka.exe` keeps the photos there, and the plugin won't find them.
 > - It keeps its settings in a `FramedVI` folder in VODKA's mods folder, which it makes itself. With the current launcher that is `%LOCALAPPDATA%\AmericasLauncher\sources\vodka\target\release\mods\FramedVI`, in the `mods` folder beside `plugins`. Older launcher builds, and VODKA started without the launcher, use `%LOCALAPPDATA%\larp\mods\FramedVI`.
-> - In `vise.log`, the line that starts `[FramedVI] v2.0.3 ready` names both folders.
+> - In `vise.log`, the line that starts `[FramedVI] v2.1.0 ready` names both folders.
 
 ## Installing
 
 1. Close the game.
-2. Download `FramedVI-2.0.3.zip` from the [latest release](https://github.com/jazzuui/FramedVI/releases/latest) and open it.
+2. Download `FramedVI-2.1.0.zip` from the [latest release](https://github.com/jazzuui/FramedVI/releases/latest) and open it.
 3. Copy the zip's `plugins` and `scripts` folders into the folder with `vodka.exe`. With the launcher, that folder is
 
    ```
@@ -49,11 +50,11 @@ FramedVI adds one file to VISE's `plugins` folder, and its lock screen (a script
 4. Coming from an earlier version (FramedVI 2.0.0, or Phone Wallpaper), delete its old files: `PhoneWallpaper.asi` from `plugins`, and 2.0.0's `phone_wallpaper_lock_screen.luau` with its `phone_wallpaper_lock_screen` folder from `scripts`. FramedVI stays off while `PhoneWallpaper.asi` is there, as both would answer the same keys.
 5. Start the game.
 
-At the first start the plugin makes its own folder, `FramedVI` in VODKA's mods folder (with the current launcher, the `mods` folder beside `plugins`), with its settings file. Coming from an earlier version, it takes the settings and the photos you set from the old `PhoneWallpaper` folder there (`PhoneWallpaper.ini` becomes `FramedVI.ini`), and the old folder can be deleted after. From Phone Wallpaper, the settings file also gets the lock screen's two settings (`lock_screen` and `lock_screen_photo`) and keeps the rest. From 1.6.0 and before it also loses the old Wallpaper tile's settings (`camera` and `pictures`), and from 1.4.1 to 1.5.2 it gets 1.6.0's keys; a key you changed stays yours.
+At the first start the plugin makes its own folder, `FramedVI` in VODKA's mods folder (with the current launcher, the `mods` folder beside `plugins`), with its settings file, and the folder `Imported Photos` in your Pictures folder. Coming from an earlier version, it takes the settings and the photos you set from the old `PhoneWallpaper` folder there (`PhoneWallpaper.ini` becomes `FramedVI.ini`), and the old folder can be deleted after. From Phone Wallpaper, the settings file also gets the lock screen's two settings (`lock_screen` and `lock_screen_photo`) and keeps the rest. From 1.6.0 and before it also loses the old Wallpaper tile's settings (`camera` and `pictures`), and from 1.4.1 to 1.5.2 it gets 1.6.0's keys; a key you changed stays yours.
 
 ## Setting a photo from the Gallery
 
-Take a photo with the phone's camera. Open the phone, then the Gallery app, **My Photos**, and the photo. A small card at the left of the screen shows "P  Set as wallpaper..." ("RS" once you've used a controller). Press **P**, or click the right stick, and the wallpaper window opens in the middle of the screen:
+Take a photo with the phone's camera. Open the phone, then the Gallery app, **My Photos**, and the photo (or **Imported Photos** and one of [your own pictures](#your-own-pictures-imported-photos)). A small card at the left of the screen shows "P  Set as wallpaper..." ("RS" once you've used a controller). Press **P**, or click the right stick, and the wallpaper window opens in the middle of the screen:
 
 ![The wallpaper window: the photo with the chosen part outlined, a phone for the home screen and one for the lock screen, each with a Darkness bar, and the keys](docs/wallpaper-window.png)
 
@@ -91,12 +92,29 @@ The Home screen, Lock screen and Both row shows once the lock screen's script is
 
 VISE's own menu opens with LB + D-pad Right (and RB + D-pad Left): to zoom and move at the same time, move with the right stick.
 
-Only your own photos (My Photos) can be set. The pictures the game comes with (the Personal album and the others) can't: under VODKA they exist only on the graphics card, where a plugin can't read them.
+Your own photos (My Photos) and pictures (Imported Photos) can be set. The pictures the game comes with (the Personal album and the others) can't: under VODKA they exist only on the graphics card, where a plugin can't read them.
 I tried to make the other albums work too, but couldn't, so they're set aside for now. I might come back to it later.
 
 ### Controllers
 
 A controller works the window when VODKA reads it through Windows' XInput, as with an Xbox controller. A PlayStation controller (DualShock 4 or DualSense) that VODKA reads itself is not held: it goes on working in the game while the window is open, and it doesn't work the window. With `SDL3.dll` beside `vodka.exe` (the Americas Launcher offers it as a runtime), VODKA reads every controller through SDL: a controller then doesn't work the window, and the keyboard and mouse still do. VISE's log says which it is: "a controller works the wallpaper window" or "a controller can't work the wallpaper window".
+
+## Your own pictures: Imported Photos
+
+![Four phones side by side: the Imported Photos album at the end of the Gallery's list, the pictures in it, one of them on the home screen, and one on the lock screen](docs/imported-photos.jpg)
+
+*From the game: the album, its pictures, and two of them on the home screen and the lock screen.*
+
+Put pictures in the folder `Imported Photos` in your Pictures folder (`%USERPROFILE%\Pictures\Imported Photos`). The mod makes that folder the first time the game starts with it. The pictures show up as an album named **Imported Photos** in the phone's Gallery, the last one in the list, with the newest pictures first (those copied in together are sorted by name). Open one and press **P** (or click the right stick), and the wallpaper window works on it as on a camera photo. The wallpaper is cut from the picture itself, not from the smaller copy the Gallery shows.
+
+- **Kinds:** JPG, PNG, BMP, GIF (its first frame) and TIFF, and WebP, HEIC and AVIF where Windows can read them (the Microsoft Store has free extensions for these).
+- A photo stored on its side, as phones often do, stands upright. What is see-through in a picture is black in a wallpaper.
+- The album holds the newest 48 pictures of the folder. VISE has room for 64 pictures from all mods together, so with other mods that use many, the album may hold fewer.
+- Pictures can come and go while the game runs: put the phone away, and the change is there the next time you take it out.
+- The mod only reads the folder. It never changes, moves or sends your pictures. A picture you set stays the wallpaper as long as its file is in the folder.
+- `vise.log` says how many pictures were read, and which files were left out and why (a "GIF" from the web is often a video, for example).
+
+`imported_photos=0` in `FramedVI.ini` (or Imported photos Off on the Manage Mods page) turns the album off, and `imported_folder` names another folder. Both count as soon as the file is saved; no restart needed.
 
 ## The lock screen
 
@@ -131,11 +149,11 @@ To go back to one of the game's own wallpapers, choose it in the phone's Setting
 
 Every key can be changed in `FramedVI.ini`, in the plugin's folder. A saved change works at once, without restarting the game. The controller's buttons can't be changed.
 
-With **Manage Mods** installed (a separate plugin), the pause menu has a Manage Mods page that lists FramedVI's keys and changes them in the game. Its Settings tab also turns the lock screen and the lock screen's photo on and off.
+With **Manage Mods** installed (a separate plugin), the pause menu has a Manage Mods page that lists FramedVI's keys and changes them in the game. Its Settings tab also turns the lock screen, the lock screen's photo and the Imported Photos album on and off.
 
 ## Settings (FramedVI.ini)
 
-The file is in the plugin's `FramedVI` folder in VODKA's mods folder (see [What you need](#what-you-need)). The keys, `lock_screen` and `lock_screen_photo` are read again whenever it is saved; the other settings when the game starts.
+The file is in the plugin's `FramedVI` folder in VODKA's mods folder (see [What you need](#what-you-need)). The keys, `lock_screen`, `lock_screen_photo`, `imported_photos` and `imported_folder` are read again whenever it is saved; the other settings when the game starts.
 
 | Setting | What it does |
 | --- | --- |
@@ -151,6 +169,8 @@ The file is in the plugin's `FramedVI` folder in VODKA's mods folder (see [What 
 | `cancel_key=R` | close the window (Esc always does too) |
 | `lock_screen=1` | the lock screen when you take the phone out; `0`: the phone opens on its home, as it always did |
 | `lock_screen_photo=1` | the photo set for the lock screen shows behind it; `0`: the lock screen's own background, and the photo is kept for when it's on again |
+| `imported_photos=1` | the Imported Photos album in the phone's Gallery; `0`: no album (a picture already set as wallpaper stays) |
+| `imported_folder=` | the folder with its pictures; empty: `Imported Photos` in your Pictures folder. A path such as `D:\Wallpapers` names another one, which the mod doesn't make for you |
 
 A key is a letter, a digit, Num0-Num9, F1-F4, F11-F24, Delete, Home, End, PageUp, PageDown, Left, Right, Up and Down (the arrows), Space, or the character a key types without Shift (Ö, Ä, +, - and so on). Empty turns it off. F5-F10 (VODKA's keys), Insert (VISE's menu), and Å and ´ (VODKA's `[` and `]` on a Nordic keyboard) are refused. The file can be saved as UTF-8 or ANSI.
 
@@ -164,16 +184,17 @@ A key is a letter, a digit, Num0-Num9, F1-F4, F11-F24, Delete, Home, End, PageUp
   - `modsettings.ini`: how the Manage Mods page shows this mod and its keys;
   - `state.ini`: the last choice, the part of it shown, the darkness, and the phone's own wallpaper.
 
-The plugin only reads your photos. It never changes or moves them.
+The plugin only reads your photos and pictures. It never changes or moves them.
 
 ## Removing it
 
-Delete `FramedVI.asi` from VODKA's `plugins` folder, and `framedvi_lock_screen.luau` and the `framedvi_lock_screen` folder from its `scripts` folder. If you like, also delete its `FramedVI` folder in VODKA's mods folder (with the current launcher, the `mods` folder beside `plugins`). The phone goes back to its own wallpaper, and opens without the lock screen, at the next start. Your photos stay in the game's gallery.
+Delete `FramedVI.asi` from VODKA's `plugins` folder, and `framedvi_lock_screen.luau` and the `framedvi_lock_screen` folder from its `scripts` folder. If you like, also delete its `FramedVI` folder in VODKA's mods folder (with the current launcher, the `mods` folder beside `plugins`). The phone goes back to its own wallpaper, and opens without the lock screen, at the next start. Your photos stay in the game's gallery, and your pictures in their folder.
 
 ## How it works
 
 - The game keeps the Camera app's gallery (up to 32 photos) in `%LOCALAPPDATA%\larp\data\7952987A\storage`, two files per photo: `GA812_<id>` or `GA811_<id>` (536x536) and `GA412_<id>` or `GA411_<id>` (960x536, with blurred sides). Each is a JPEG in the game's photo container. The plugin uses the square one, so the part you choose is always the photo itself.
 - The Gallery key reads the Gallery app's state from the game's memory, so it works only with GTA VI Xbox 1.0.2.1. The plugin checks the game's build and the code it calls at start, and turns the key off for any other build.
+- The Imported Photos album is made in the game's memory. The plugin reads the folder on a thread of its own with Windows' picture decoders and hands small copies to VISE, which makes game textures of them. While the Gallery builds its list of albums, the plugin (through one of VISE's hooks for plugins) adds one more album to it, with those pictures; the game's own script then shows it like the albums the game comes with. Nothing of it is saved, and no file of the game is changed. The game's build and every piece of code this uses are checked first, and on any other build there is no album.
 - A wallpaper chosen in the phone's Settings app is seen through VISE's hooks for plugins and its phone state. The window is drawn with VISE's overlay and UI drawing tables.
 - While the window is open, the plugin answers two of `vodka.exe`'s calls itself, by pointing its imports at its own functions (in memory only): `GetForegroundWindow` answers that no window is in front, and `XInputGetState` that nothing is pressed. The rest of the time both go on as before.
 - The lock screen is a VISE script, `framedvi_lock_screen.luau`. It draws into a screen of its own that is put on the phone in place of the phone's screen, and given back when you unlock: the way [Phone Kit](https://github.com/dazacode/phone-kit) shows its apps, worked out by vise-trailer and Palmshift. VISE writes the phone's home screen to its log each time the phone builds it; the plugin finds that line and tells the script, which reads the reminders with VISE's checked reads (they can't crash the game). The plugin also tells it `lock_screen`, again whenever the file is saved, and hands it the lock screen's photo, through VISE's events.
@@ -185,12 +206,18 @@ Delete `FramedVI.asi` from VODKA's `plugins` folder, and `framedvi_lock_screen.l
 You need Visual Studio 2022 (or its Build Tools) with C++.
 
 - `src\build.cmd` builds `FramedVI.asi` and `framedvi_test.exe`, a console test of the parts that need no game. Given a picture and an output path, the test also draws the window into pictures.
-- `src\test\build_test.cmd` builds `fake_host.exe` and a stand-in `vise_core.dll`, which drive the plugin the way VISE does. They are for this test only. The stand-in has the name of VISE's core because the plugin finds VISE by that name; it stays in `src\test` and never goes beside `vodka.exe`.
+- `src\test\build_test.cmd` builds `fake_host.exe`, `album_test.exe` and a stand-in `vise_core.dll`, which drive the plugin the way VISE does; `album_test.exe` plays the phone's Gallery in a made-up game, with the pictures `src\test\make_pictures.py` makes (Python with Pillow). They are for these tests only. The stand-in has the name of VISE's core because the plugin finds VISE by that name; it stays in `src\test` and never goes beside `vodka.exe`.
 - The lock screen's script, `scripts\framedvi_lock_screen.luau`, needs no building: VISE runs it as it is. `src\tools\make_atlas.py` draws its picture, `scripts\framedvi_lock_screen\atlas.png` (Python with Pillow, and the Roboto Medium font: `python -I -B src/tools/make_atlas.py --ttf <Roboto-Medium.ttf>`).
 
 `src\include` holds VISE's headers (`vise.h` and `vise\game_ui.hpp`, under VISE's license in `VISE-LICENSE.txt`) and `modsettings.hpp`, the small header the plugin uses to put its keys on the Manage Mods page.
 
 ## Changes
+
+**2.1.0**
+- Imported Photos: your own pictures as an album in the phone's Gallery, from a folder on your PC (see [Your own pictures](#your-own-pictures-imported-photos)). The wallpaper window works on them as on the camera's photos.
+- The lock screen shows your photo in its true colours. Before, its middle tones came out too light and washed out there. At the same Darkness the photo now looks darker than it did, as the wallpaper window shows it.
+- New settings: `imported_photos` turns the album off, and `imported_folder` names another folder. A settings file of an earlier version gets both at the first start, and keeps the rest.
+- Update both files, `FramedVI.asi` and `scripts\framedvi_lock_screen.luau`: the plugin says in `vise.log` when the lock screen's script is from another version.
 
 **2.0.3**
 - Holding Up is left to the game. FramedVI used to open the phone's home when Up was held for a second, but the game uses a held Up for the WAiNK scanner, so that did nothing useful. Up twice quickly still opens the home straight away.
@@ -242,6 +269,12 @@ You need Visual Studio 2022 (or its Build Tools) with C++.
 - P in the Gallery opens the wallpaper window, where you choose the part and then set it.
 - The keys that moved and zoomed the wallpaper itself are gone; the window's keys took their place.
 - Camera photos are read from the square file, without the blurred sides.
+
+## Thanks
+
+- [Nagatito](https://github.com/Nagatito), whose [BetterSettings VI (BSVI)](https://github.com/Nagatito/bsvi) gave the idea of a folder of your own pictures. None of its code is used.
+- [OpenRAGE](https://github.com/ragetools/openrage), which showed how the Gallery keeps its albums.
+- [VISE](https://github.com/letilav0/VISE) by letilav0, and ViceHook: the album follows how VISE's own phone code finds and makes the game's script objects.
 
 ## License
 

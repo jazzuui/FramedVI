@@ -21,7 +21,7 @@
 -- A photo behind it: the plugin (the wallpaper window's Lock screen choice) sends a picture it
 -- holds, cut to the screen's shape (event framedvi:lock_screen), after this script's
 -- hello says it can show one (wallpaper = 1). The photo is darkened so the text stays readable.
-local VERSION = "2.0.3"
+local VERSION = "2.1.0"
 local DEBUG = false -- true: log each step of the lock (for tests)
 
 local D = require("ui_kit_draw")
@@ -328,13 +328,13 @@ local PINK = { 255, 92, 140, 1 }
 -- units in), and dark cards (40%).
 -- These numbers mean what they mean on the main screen, where black at 30% keeps 70% of the
 -- brightness: so the plugin darkens its home photo, and so its window's preview shows
--- them. On the phone's screen the same black darkens much less, because the game blends what
--- this script draws in linear light. There, the plugin's home photo darkened by a number
--- d is matched by black at 1 - (1 - d) ^ 1.8, as measured in game runs wp18b and wp18c (at
--- 66% black at 0.66 came out too light and at 0.907 too dark; the home lies at 0.857, an
--- exponent of 1.8, between 1.7 and 1.9). on_phone gives that opacity.
+-- them. On the phone's screen the same black darkens much less, because the game takes what
+-- this script draws there for linear light. The plugin hands its photo over as linear light
+-- (2.1.0; before, its middle tones came out too light, and 1.8 fitted that), and there a
+-- value made (1 - d) times as bright is about (1 - d) ^ 2.1 times the light. on_phone gives
+-- the opacity of black that leaves that much.
 local function on_phone(d: number): number
-	return 1 - (1 - d) ^ 1.8
+	return 1 - (1 - d) ^ 2.1
 end
 local photo = nil
 local PHOTO_DIM = 0.30

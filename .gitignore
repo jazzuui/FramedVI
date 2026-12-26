@@ -7,3 +7,5 @@
 *.lib
 *.pdb
 *.ilk
+# What src\test\make_pictures.py makes
+src/test/pictures/

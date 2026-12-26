@@ -43,6 +43,13 @@
 // albums) are not offered: under VODKA they live on the graphics card only,
 // out of a plugin's reach.
 //
+// Imported Photos (2.1.0): an album of the mod's own in the Gallery, with the
+// newest pictures of a folder on the PC ("Imported Photos" in the player's
+// Pictures folder; imported_folder names another). The window works on them as
+// on a photo: the file itself is read again for it, turned upright, and what
+// is see-through in it is black. imported_photos turns the album off, as does
+// Manage Mods. The album is imported_photos.cpp's.
+//
 // The lock screen (2.0.0; up to then Phone Lock Screen, a mod of its own):
 // taking the phone out shows a lock screen with the game's time, the weather
 // and the phone's reminders; Up again opens the phone. The mod's script draws
@@ -109,8 +116,8 @@
 // ticked too (the phone's own already): VISE's phone state says when the
 // Settings app is open, and a write of it there is a choice.
 //
-// Build: build.cmd (MSVC, x64), with VISE's sdk/include and core/include and
-// modsettings.hpp (all in include\).
+// Build: build.cmd (MSVC, x64), with imported_photos.cpp, VISE's sdk/include
+// and core/include, and modsettings.hpp (all in include\).
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -124,6 +131,10 @@
 #include <vise.h>
 #include <vise/game_ui.hpp>
 #include <modsettings.hpp>
+
+#include "game_memory.hpp"
+#include "imported_photos.hpp"
+#include "picture_file.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -148,7 +159,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr const char* kVersion = "2.0.3";
+constexpr const char* kVersion = "2.1.0";
 // phone_home_background_01, the phone's first stock wallpaper: "the phone's
 // own" when the one the game shows was never read.
 constexpr uint64_t kStockWallpaper = 0xC58E8A5D46542B25ull;
@@ -441,6 +452,8 @@ struct Settings {
     bool tips = true;             // a tip naming the photo once it is set
     bool lock_screen = true;      // the lock screen when the phone comes out (2.0.0; read again when it changes)
     bool lock_photo = true;       // the lock screen's photo shows there (1.8.0; read again when it changes)
+    bool imported = true;         // the Imported Photos album (2.1.0; read again when it changes)
+    std::wstring imported_folder; // its folder, as the file names it (empty: Pictures\Imported Photos; the same)
     Keys keys;
 };
 
@@ -473,16 +486,24 @@ const char kTipsLine160[] = "; tips: 1 shows a tip naming the picture after each
 const char kTipsLine[] = "; tips: 1 shows a tip naming the photo once it is set, 0 does not.\r\n";
 
 // Added in 1.3.0 (appended to a file an older version wrote); its comment as
-// 1.6.0 has it.
-const char kGallerySettings[] =
-    "\r\n"
+// 2.1.0 has it.
+#define PW_GALLERY_COMMENT \
+    "; gallery_key: with a photo of yours open in the phone's Gallery app (My Photos or\r\n" \
+    ";   Imported Photos), opens the wallpaper window (so does a controller's right\r\n" \
+    ";   stick click). A letter, a digit, Num0-Num9, F1-F24 (not F5-F10, VODKA's),\r\n" \
+    ";   Delete, Home, End, PageUp or PageDown. Empty: off.\r\n"
+const char kGalleryComment[] = PW_GALLERY_COMMENT;
+const char kGallerySettings[] = "\r\n" PW_GALLERY_COMMENT "gallery_key=P\r\n";
+#undef PW_GALLERY_COMMENT
+// That comment as 1.6.0 to 2.0.3 wrote it (the camera's photos alone), swapped
+// for the one above.
+const char kGalleryComment203[] =
     "; gallery_key: with a photo of yours open in the phone's Gallery app (My Photos),\r\n"
     ";   opens the wallpaper window (so does a controller's right stick click).\r\n"
     ";   A letter, a digit, Num0-Num9, F1-F24 (not F5-F10, VODKA's), Delete, Home,\r\n"
-    ";   End, PageUp or PageDown. Empty: off.\r\n"
-    "gallery_key=P\r\n";
-// The second line of that comment as 1.4.0 to 1.5.2 wrote it (P set the photo
-// in the window too), and as 1.6.0 writes it.
+    ";   End, PageUp or PageDown. Empty: off.\r\n";
+// The second line of that one as 1.4.0 to 1.5.2 wrote it (P set the photo in
+// the window too), and as 1.6.0 to 2.0.3 did.
 const char kGalleryLine140[] = ";   opens the wallpaper window; in the window it sets the photo as the wallpaper.\r\n";
 const char kGalleryLine[] = ";   opens the wallpaper window (so does a controller's right stick click).\r\n";
 
@@ -530,6 +551,22 @@ const char kLockSettings[] = "\r\n" PW_LOCK_SCREEN_COMMENT "lock_screen=1\r\n"
                              "\r\n" PW_LOCK_PHOTO_COMMENT "lock_screen_photo=1\r\n";
 #undef PW_LOCK_SCREEN_COMMENT
 #undef PW_LOCK_PHOTO_COMMENT
+// The Imported Photos album's (2.1.0), at the end: a switch for Manage Mods
+// too (its notes name no numbers), and its folder.
+#define PW_IMPORTED_COMMENT \
+    "; imported_photos: an album named Imported Photos in the phone's Gallery, with the\r\n" \
+    ";   newest pictures (JPG, PNG, GIF, WebP and more) of a folder on your PC, to set\r\n" \
+    ";   as wallpapers like the camera's. The mod only reads them. Off: no album. A\r\n" \
+    ";   change counts as soon as the file is saved.\r\n"
+#define PW_IMPORTED_FOLDER_COMMENT \
+    "; imported_folder: that folder. Empty: the folder Imported Photos in your Pictures\r\n" \
+    ";   folder, which the mod makes for you.\r\n"
+const char kImportedSettings[] = "\r\n" PW_IMPORTED_COMMENT "imported_photos=1\r\n"
+                                 "\r\n" PW_IMPORTED_FOLDER_COMMENT "imported_folder=\r\n";
+const char kImportedComment[] = PW_IMPORTED_COMMENT;
+const char kImportedFolderSettings[] = "\r\n" PW_IMPORTED_FOLDER_COMMENT "imported_folder=\r\n";
+#undef PW_IMPORTED_COMMENT
+#undef PW_IMPORTED_FOLDER_COMMENT
 // lock_screen_photo's comment as 1.8.0 wrote it (Phone Lock Screen was a mod
 // of its own then), swapped for the one above.
 const char kLockPhotoComment180[] =
@@ -585,6 +622,12 @@ const char kAdjustSettings130[] =
     "; adjust: 1 lets these keys move and zoom the wallpaper while the phone is\r\n"
     ";   open: , and . pan left and right, PageUp and PageDown up and down, - and =\r\n"
     ";   zoom out and in, / fits the picture again. 0: off.\r\n";
+
+// A settings file as this version writes a new one.
+std::string new_settings()
+{
+    return std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings + kImportedSettings;
+}
 
 // `block` (settings a version adds to a file) without the lines of keys `text`
 // has already: a key the pause menu's Manage Mods page added at the end of
@@ -658,14 +701,11 @@ bool upgrade_settings(std::string& text)
     if (text.find("gallery_key") == std::string::npos) {
         if (!text.empty() && text.back() != '\n')
             text += "\r\n";
-        text += missing_lines(std::string(kGallerySettings) + kEditorSettings + kLockSettings, text);
+        text += missing_lines(std::string(kGallerySettings) + kEditorSettings + kLockSettings + kImportedSettings, text);
         return true;
     }
     if (const auto at = text.find(kGallerySettings130); at != std::string::npos) {
-        // The comment only: the first four lines of kGallerySettings after its "\r\n".
-        const std::string fresh(kGallerySettings + 2, std::strlen(kGallerySettings) - 2 -
-                                                          std::strlen("gallery_key=P\r\n"));
-        text.replace(at, std::strlen(kGallerySettings130), fresh);
+        text.replace(at, std::strlen(kGallerySettings130), kGalleryComment);
     }
     if (text.find("cancel_key") == std::string::npos) {
         // 1.3.0's adjust (its keys are gone): the window's keys in its place.
@@ -760,6 +800,9 @@ bool upgrade_settings(std::string& text)
         }
         return block;
     };
+    // gallery_key's comment as 1.6.0 to 2.0.3 wrote it: the one of now.
+    if (const std::string old = ends(kGalleryComment203); text.find(old) != std::string::npos)
+        text.replace(text.find(old), old.size(), ends(kGalleryComment));
     // lock_screen_photo's comment as 1.8.0 wrote it: the one of now.
     if (const std::string old = ends(kLockPhotoComment180); text.find(old) != std::string::npos)
         text.replace(text.find(old), old.size(), ends(kLockPhotoComment));
@@ -796,6 +839,12 @@ bool upgrade_settings(std::string& text)
         else
             append("\r\n" + lock_screen);
     }
+    // The Imported Photos album's (2.1.0), at the end.
+    if (!has(L"imported_photos"))
+        append(has(L"imported_folder") ? std::string("\r\n") + kImportedComment + "imported_photos=1\r\n"
+                                       : std::string(kImportedSettings));
+    else if (!has(L"imported_folder"))
+        append(kImportedFolderSettings);
     return text != before;
 }
 
@@ -909,7 +958,7 @@ Settings load_settings(const std::wstring& folder)
                 write_file(path, *bytes);
             pairs = parse_pairs(*bytes);
         } else if (make_folders(folder)) {
-            write_file(path, std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings);
+            write_file(path, new_settings());
         }
     }
     settings.gallery = gallery_folder();
@@ -922,6 +971,8 @@ Settings load_settings(const std::wstring& folder)
     settings.tips = !is_off(lookup(pairs, L"tips", L"1"));
     settings.lock_screen = !is_off(lookup(pairs, L"lock_screen", L"1"));
     settings.lock_photo = !is_off(lookup(pairs, L"lock_screen_photo", L"1"));
+    settings.imported = !is_off(lookup(pairs, L"imported_photos", L"1"));
+    settings.imported_folder = lookup(pairs, L"imported_folder");
     settings.keys = read_keys(pairs);
     return settings;
 }
@@ -954,8 +1005,8 @@ std::string mod_info_text()
                            "version=") +
                        kVersion +
                        "\r\n"
-                       "about=Your camera photos as the phone's wallpaper, set from its Gallery, and a lock "
-                       "screen with the game's time, the weather and the phone's reminders.\r\n"
+                       "about=Your camera photos and your own pictures as the phone's wallpaper, set from its "
+                       "Gallery, and a lock screen with the game's time, the weather and the phone's reminders.\r\n"
                        "link=https://github.com/jazzuui/FramedVI\r\n"
                        "file=FramedVI.ini\r\n"
                        "live=1\r\n"
@@ -1180,13 +1231,33 @@ bool save_state(const std::wstring& folder, const State& state)
 // ----------------------------------------------------------- pictures ----
 
 struct Picture {
-    std::wstring name;    // a camera photo: "camera:<uid>"; else the file's name
+    std::wstring name;    // a camera photo: "camera:<uid>"; one of Imported Photos: "imported:<its file's name>"
     uint64_t stamp = 0;   // when taken (camera) or last written: 100 ns ticks since 1601
     std::wstring path;    // the file read
-    bool camera = false;  // a photo of the game's gallery (a JPEG inside its container)
-    uint32_t width = 0;   // a camera photo's size, as its file says (0: not said)
+    bool camera = false;  // a photo of the game's gallery (a JPEG inside its container); else a picture file
+    uint32_t width = 0;   // its size, upright, as its file says (0: not said)
     uint32_t height = 0;
 };
+
+// (2.1.0) A picture of the Imported Photos album, and how state.ini names it.
+constexpr wchar_t kImportedPrefix[] = L"imported:";
+constexpr std::size_t kImportedPrefixSize = std::size(kImportedPrefix) - 1;
+
+bool is_imported(const std::wstring& name)
+{
+    return name.compare(0, kImportedPrefixSize, kImportedPrefix) == 0;
+}
+
+Picture imported_picture(const imported::File& file)
+{
+    Picture picture;
+    picture.name = kImportedPrefix + file.name;
+    picture.stamp = file.stamp;
+    picture.path = file.path;
+    picture.width = file.width;
+    picture.height = file.height;
+    return picture;
+}
 
 // Whether `a` sorts as newer than `b`: later stamp, then the later name.
 bool newer(const Picture& a, const Picture& b)
@@ -1417,11 +1488,30 @@ std::vector<Picture> camera_photos(const Settings& settings)
     return list;
 }
 
-// How a tip calls a picture: a camera photo by when it was taken.
+// A file's name for a tip or the window: a long one without its middle, and
+// no ~ (the game's text codes start with one).
+std::string short_name(std::wstring name)
+{
+    constexpr std::size_t kMost = 44, kEnd = 14;
+    if (name.size() > kMost) {
+        std::size_t head = kMost - kEnd - 3, tail = name.size() - kEnd;
+        // Not between the two halves of a character.
+        if (IS_HIGH_SURROGATE(name[head - 1]))
+            --head;
+        if (IS_LOW_SURROGATE(name[tail]))
+            ++tail;
+        name = name.substr(0, head) + L"..." + name.substr(tail);
+    }
+    std::replace(name.begin(), name.end(), L'~', L'-');
+    return utf8(name);
+}
+
+// How a tip calls a picture: a camera photo by when it was taken, a picture
+// file by its name.
 std::string tip_name(const Picture& picture)
 {
     if (!picture.camera)
-        return utf8(picture.name);
+        return short_name(is_imported(picture.name) ? picture.name.substr(kImportedPrefixSize) : picture.name);
     const FILETIME utc{static_cast<DWORD>(picture.stamp), static_cast<DWORD>(picture.stamp >> 32)};
     SYSTEMTIME at{}, local{};
     wchar_t date[80] = L"", time[80] = L"";
@@ -1433,14 +1523,20 @@ std::string tip_name(const Picture& picture)
     return "camera photo";
 }
 
-// The position of `name` in `list` (1-based), 0 when not there.
-std::size_t position(const std::vector<Picture>& list, const std::wstring& name)
+// The picture state.ini names: a camera photo in the game's gallery, or a file
+// of the Imported Photos folder (2.1.0; whether or not the album is on).
+// None: it is gone.
+std::optional<Picture> find_picture(const Settings& settings, const std::wstring& name)
 {
-    for (std::size_t i = 0; i < list.size(); ++i) {
-        if (list[i].name == name)
-            return i + 1;
+    if (is_imported(name)) {
+        const auto file = imported::find(name.substr(kImportedPrefixSize));
+        return file ? std::optional<Picture>(imported_picture(*file)) : std::nullopt;
     }
-    return 0;
+    for (auto& photo : camera_photos(settings)) {
+        if (photo.name == name)
+            return std::move(photo);
+    }
+    return std::nullopt;
 }
 
 // ------------------------------------------------------- the part shown ----
@@ -1575,6 +1671,7 @@ struct Job {
     bool preview = false;         // the whole picture, small, for the wallpaper window
     bool quiet = false;           // no tip or message once it is set (the lock screen's half of Both)
     double dim = 0.0;             // darker by this (1.8.0, the home screen's; darken)
+    bool linear = false;          // as linear light (2.1.0, the lock screen's; to_linear)
 };
 
 struct Decoded {
@@ -1608,7 +1705,10 @@ struct Opened {
     ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapDecoder> decoder;
     ComPtr<IWICBitmapFrameDecode> frame;
-    UINT width = 0;
+    ComPtr<IWICBitmapSource> source;   // what is cut and scaled: the frame, or a picture file's colours over black
+    bool swapped = false;              // `source` has red and blue the other way round
+    uint16_t orientation = 1;          // how the picture lies in its file (2.1.0; a camera photo: upright)
+    UINT width = 0;                    // its size, upright
     UINT height = 0;
 };
 
@@ -1640,7 +1740,7 @@ bool open_picture(IWICImagingFactory* factory, const Picture& picture, Opened& o
                                                 WICDecodeMetadataCacheOnDemand, &o.decoder);
     }
     if (FAILED(hr)) {
-        error = hresult_text("opening the picture", hr);
+        error = picture.camera ? hresult_text("opening the picture", hr) : picture_file::why(hr, picture.path);
         return false;
     }
     hr = o.decoder->GetFrame(0, &o.frame);
@@ -1650,22 +1750,39 @@ bool open_picture(IWICImagingFactory* factory, const Picture& picture, Opened& o
         error = FAILED(hr) ? hresult_text("reading the picture", hr) : "the picture is empty";
         return false;
     }
+    o.source = o.frame;
+    if (picture.camera)
+        return true;
+    // (2.1.0) A picture file: it may lie on its side, and be see-through in
+    // parts: those are black in a wallpaper, as nothing is behind it. In 32-bit
+    // colour before it is scaled (a palette can't be).
+    o.orientation = picture_file::orientation(o.frame.Get());
+    if (picture_file::on_its_side(o.orientation))
+        std::swap(o.width, o.height);
+    hr = picture_file::as_32bit(factory, o.frame.Get(), true, o.source, o.swapped);
+    if (FAILED(hr)) {
+        error = hresult_text("reading its colours", hr);
+        return false;
+    }
     return true;
 }
 
-// Scales `source` (w x h) to out_w x out_h into `out`: tight RGBA8, opaque.
-bool to_rgba(IWICImagingFactory* factory, IWICBitmapSource* source, UINT w, UINT h, UINT out_w, UINT out_h,
-             Decoded& out)
+// Scales `source` (all or a part of `o`'s, w x h as it lies in its file) into
+// `out`, out_w x out_h and upright: tight RGBA8, opaque.
+bool to_rgba(IWICImagingFactory* factory, const Opened& o, IWICBitmapSource* source, UINT w, UINT h, UINT out_w,
+             UINT out_h, Decoded& out)
 {
+    const bool side = picture_file::on_its_side(o.orientation);
+    const UINT to_w = side ? out_h : out_w, to_h = side ? out_w : out_h;   // before it is turned upright
     HRESULT hr = S_OK;
     ComPtr<IWICBitmapSource> scaled = source;
-    if (out_w != w || out_h != h) {
+    if (to_w != w || to_h != h) {
         ComPtr<IWICBitmapScaler> scaler;
         hr = factory->CreateBitmapScaler(&scaler);
         if (SUCCEEDED(hr)) {
-            hr = scaler->Initialize(source, out_w, out_h, WICBitmapInterpolationModeHighQualityCubic);
+            hr = scaler->Initialize(source, to_w, to_h, WICBitmapInterpolationModeHighQualityCubic);
             if (FAILED(hr))
-                hr = scaler->Initialize(source, out_w, out_h, WICBitmapInterpolationModeFant);
+                hr = scaler->Initialize(source, to_w, to_h, WICBitmapInterpolationModeFant);
         }
         if (FAILED(hr)) {
             out.error = hresult_text("scaling", hr);
@@ -1673,11 +1790,16 @@ bool to_rgba(IWICImagingFactory* factory, IWICBitmapSource* source, UINT w, UINT
         }
         scaled = scaler;
     }
+    // A picture file's colours are 32-bit already, each times its alpha: they
+    // stay so, which is the picture over black.
+    WICPixelFormatGUID format = GUID_WICPixelFormat32bppRGBA;
+    if (o.source.Get() != static_cast<IWICBitmapSource*>(o.frame.Get()))
+        format = o.swapped ? GUID_WICPixelFormat32bppPBGRA : GUID_WICPixelFormat32bppPRGBA;
     ComPtr<IWICFormatConverter> converter;
     hr = factory->CreateFormatConverter(&converter);
     if (SUCCEEDED(hr))
-        hr = converter->Initialize(scaled.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr,
-                                   0.0, WICBitmapPaletteTypeMedianCut);
+        hr = converter->Initialize(scaled.Get(), format, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                   WICBitmapPaletteTypeMedianCut);
     if (FAILED(hr)) {
         out.error = hresult_text("converting", hr);
         return false;
@@ -1688,7 +1810,7 @@ bool to_rgba(IWICImagingFactory* factory, IWICBitmapSource* source, UINT w, UINT
         out.error = "out of memory";
         return false;
     }
-    hr = converter->CopyPixels(nullptr, out_w * 4u, static_cast<UINT>(out.rgba.size()), out.rgba.data());
+    hr = converter->CopyPixels(nullptr, to_w * 4u, static_cast<UINT>(out.rgba.size()), out.rgba.data());
     if (FAILED(hr)) {
         out.rgba.clear();
         out.error = hresult_text("reading the pixels", hr);
@@ -1697,6 +1819,9 @@ bool to_rgba(IWICImagingFactory* factory, IWICBitmapSource* source, UINT w, UINT
     // A wallpaper has nothing to see through.
     for (std::size_t i = 3; i < out.rgba.size(); i += 4)
         out.rgba[i] = 0xFF;
+    if (o.swapped)
+        picture_file::swap_red_blue(out.rgba);
+    picture_file::turn_upright(out.rgba, out_w, out_h, o.orientation);
     out.width = out_w;
     out.height = out_h;
     out.ok = true;
@@ -1736,10 +1861,57 @@ void darken(std::vector<uint8_t>& rgba, double dim)
     }
 }
 
+// Tight RGBA8 pixels as linear light (2.1.0), for the lock screen: its script
+// draws a picture into the phone's screen as it is, and the game takes what is
+// there for linear light, so a picture's own values came out too light, its
+// colours washed out (a colour chart on both screens, game run fv21c: 128
+// looked as 190 does on the home screen, 64 as 137, a dark orange olive).
+// Eight bits are few for the dark end of linear light, where one step is a
+// visible one: what rounding takes from a pixel goes to its neighbours
+// (Floyd and Steinberg's way, row by row there and back), so a dark sky shows
+// no steps.
+void to_linear(std::vector<uint8_t>& rgba, uint32_t width, uint32_t height)
+{
+    if (width == 0 || height == 0 || rgba.size() != static_cast<std::size_t>(width) * height * 4u)
+        return;
+    float light[256];
+    for (int v = 0; v < 256; ++v) {
+        const double s = v / 255.0;
+        light[v] = static_cast<float>(255.0 * (s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4)));
+    }
+    // What this row and the next still owe, three colours a pixel, with one
+    // pixel to spare at each end.
+    const std::size_t row = (static_cast<std::size_t>(width) + 2) * 3;
+    std::vector<float> now(row, 0.0f), next(row, 0.0f);
+    for (uint32_t y = 0; y < height; ++y) {
+        const bool back = y % 2 != 0;
+        const std::ptrdiff_t step = back ? -3 : 3;
+        for (uint32_t i = 0; i < width; ++i) {
+            const uint32_t x = back ? width - 1 - i : i;
+            uint8_t* const px = &rgba[(static_cast<std::size_t>(y) * width + x) * 4u];
+            const std::ptrdiff_t at = (static_cast<std::ptrdiff_t>(x) + 1) * 3;
+            for (std::ptrdiff_t c = 0; c < 3; ++c) {
+                const float want = light[px[c]] + now[static_cast<std::size_t>(at + c)];
+                const float given = std::clamp(std::floor(want + 0.5f), 0.0f, 255.0f);
+                // Black and white stay so, whatever their neighbours owe.
+                const bool end = px[c] == 0 || px[c] == 255;
+                const float owed = end ? 0.0f : std::clamp(want - given, -1.0f, 1.0f);
+                px[c] = end ? px[c] : static_cast<uint8_t>(given);
+                now[static_cast<std::size_t>(at + step + c)] += owed * (7.0f / 16.0f);
+                next[static_cast<std::size_t>(at - step + c)] += owed * (3.0f / 16.0f);
+                next[static_cast<std::size_t>(at + c)] += owed * (5.0f / 16.0f);
+                next[static_cast<std::size_t>(at + step + c)] += owed * (1.0f / 16.0f);
+            }
+        }
+        now.swap(next);
+        std::fill(next.begin(), next.end(), 0.0f);
+    }
+}
+
 // Reads a picture and cuts the part shown out of it (crop_part), scaled to at
 // most `max_height` tall (and kMaxSide wide), darkened by the job's `dim`:
-// tight RGBA8, opaque. A preview job gets the whole picture instead, small
-// (preview_size), as it is.
+// tight RGBA8, opaque; the lock screen's as linear light. A preview job gets
+// the whole picture instead, small (preview_size), as it is.
 Decoded decode(IWICImagingFactory* factory, const Job& job)
 {
     Decoded out;
@@ -1760,20 +1932,25 @@ Decoded decode(IWICImagingFactory* factory, const Job& job)
     const UINT width = o.width, height = o.height;
     out.source_width = width;
     out.source_height = height;
+    const auto in_file = [&](const Box& b) {
+        return picture_file::area_in_file(
+            {static_cast<int>(b.x), static_cast<int>(b.y), static_cast<int>(b.w), static_cast<int>(b.h)},
+            static_cast<int>(width), static_cast<int>(height), o.orientation);
+    };
     if (job.preview) {
         UINT out_w = 0, out_h = 0;
         preview_size(width, height, out_w, out_h);
-        to_rgba(factory, o.frame.Get(), width, height, out_w, out_h, out);
+        const auto all = in_file({0.0, 0.0, static_cast<double>(width), static_cast<double>(height)});
+        to_rgba(factory, o, o.source.Get(), static_cast<UINT>(all.w), static_cast<UINT>(all.h), out_w, out_h, out);
         return out;
     }
 
-    const Box part = crop_part(width, height, job.aspect, job.zoom, job.x, job.y);
-    const WICRect rect{static_cast<INT>(part.x), static_cast<INT>(part.y), static_cast<INT>(part.w),
-                       static_cast<INT>(part.h)};
+    const auto part = in_file(crop_part(width, height, job.aspect, job.zoom, job.x, job.y));
+    const WICRect rect{part.x, part.y, part.w, part.h};
     ComPtr<IWICBitmapClipper> clipper;
     HRESULT hr = factory->CreateBitmapClipper(&clipper);
     if (SUCCEEDED(hr))
-        hr = clipper->Initialize(o.frame.Get(), &rect);
+        hr = clipper->Initialize(o.source.Get(), &rect);
     if (FAILED(hr)) {
         out.error = hresult_text("cropping", hr);
         return out;
@@ -1784,8 +1961,11 @@ Decoded decode(IWICImagingFactory* factory, const Job& job)
     const double scale = std::min({1.0, job.max_height / whole.h, kMaxSide / whole.w});
     const UINT out_w = std::max<UINT>(1u, static_cast<UINT>(std::lround(whole.w * scale)));
     const UINT out_h = std::max<UINT>(1u, static_cast<UINT>(std::lround(whole.h * scale)));
-    if (to_rgba(factory, clipper.Get(), static_cast<UINT>(part.w), static_cast<UINT>(part.h), out_w, out_h, out))
+    if (to_rgba(factory, o, clipper.Get(), static_cast<UINT>(part.w), static_cast<UINT>(part.h), out_w, out_h, out)) {
         darken(out.rgba, out.dim);
+        if (job.linear)
+            to_linear(out.rgba, out.width, out.height);
+    }
     return out;
 }
 
@@ -3228,7 +3408,8 @@ namespace {
 //    (0x82E1A59B: one picture open), +0x40 the picture's place (from 1) and
 //    the count, +0x48 a photo's hash (JOAAT "gallery_app_<uid>", the uid of
 //    its files GA..._<uid>; 0 for the pictures the game comes with, whose
-//    asset key is at +0x58).
+//    asset key is at +0x58, and for the Imported Photos album's (2.1.0), which
+//    have VISE's picture key there).
 // The pictures the game comes with are not offered: their textures are
 // streamed, and VODKA keeps streamed textures on the graphics card only.
 
@@ -3254,29 +3435,8 @@ const CodeCheck kCodeChecks[] = {
     {kUnlock, {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A}, "the game's UI unlock"},
 };
 
-bool plausible(uint64_t a)
-{
-    return a >= 0x10000 && a < 0x0000800000000000ull;
-}
-
-// Copies `n` bytes of the game's memory, or says it could not.
-bool rd(uint64_t a, void* to, std::size_t n)
-{
-    if (!plausible(a))
-        return false;
-    __try {
-        std::memcpy(to, reinterpret_cast<const void*>(static_cast<uintptr_t>(a)), n);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-template <typename T>
-bool rd(uint64_t a, T& v)
-{
-    return rd(a, &v, sizeof v);
-}
+using game::plausible;
+using game::rd;
 
 bool call_lock(uint64_t base, bool take)
 {
@@ -3335,11 +3495,14 @@ uint32_t joaat(const std::string& text)
 
 struct GalleryView {
     bool open = false;      // the Gallery app is open
+    uint64_t object = 0;    // the Gallery's UI object (2.1.0: the Imported Photos album is added through it)
     uint32_t screen = 0;
     uint32_t index = 0;     // the picture's place, from 1
     uint32_t count = 0;
-    uint32_t hash = 0;      // a photo: JOAAT "gallery_app_<uid>"; 0: one of the game's pictures
-    bool picture() const { return open && screen == kGalleryOnePicture && hash != 0; }
+    uint32_t hash = 0;      // a photo: JOAAT "gallery_app_<uid>"; 0: one of the game's pictures, or of ours
+    uint64_t key = 0;       // such a picture's own key
+    bool imported = false;  // ... which is one of the Imported Photos album's (2.1.0)
+    bool picture() const { return open && screen == kGalleryOnePicture && (hash != 0 || imported); }
 };
 
 // Reads the Gallery app's object; false: a call into the game faulted.
@@ -3384,9 +3547,11 @@ bool read_gallery(uint64_t base, GalleryView& view)
         return true;
     const uint64_t f = object + 8;
     view.open = rd(f + 0x08, view.screen) && rd(f + 0x40, view.index) && rd(f + 0x44, view.count) &&
-                rd(f + 0x48, view.hash);
+                rd(f + 0x48, view.hash) && rd(f + 0x58, view.key);
     if (!view.open)
         view = {};
+    else
+        view.object = object;
     return true;
 }
 
@@ -3445,7 +3610,8 @@ struct Editor {
     bool open = false;
     uint64_t serial = 0;              // its photo's preview job
     Picture photo;
-    uint32_t hash = 0;                // the Gallery photo it was opened on
+    uint32_t hash = 0;                // the Gallery photo it was opened on (0: one of Imported Photos)
+    uint64_t key = 0;                 // that one's key (2.1.0)
     std::string name;                 // the photo's, as the window says it
     uint32_t width = 0;               // the photo's size (0: not known yet)
     uint32_t height = 0;
@@ -3816,6 +3982,14 @@ void watch_settings(Plugin& p)
         p.lock_dirty = true;
         log(VISE_LOG_INFO, std::string("lock_screen_photo read again from FramedVI.ini: ") +
                                (lock_photo ? "on" : "off"));
+    }
+    // The Imported Photos album on or off, or its folder another (2.1.0): at once.
+    const bool imported_on = !is_off(lookup(pairs, L"imported_photos", L"1"));
+    const std::wstring imported_folder = lookup(pairs, L"imported_folder");
+    if (imported_on != p.settings.imported || imported_folder != p.settings.imported_folder) {
+        p.settings.imported = imported_on;
+        p.settings.imported_folder = imported_folder;
+        imported::set(imported_on, imported::folder_for(imported_folder, p.folder), imported_folder.empty());
     }
     std::shared_ptr<const Keys> fresh = std::make_shared<Keys>(read_keys(pairs));
     const std::string now = keys_text(*fresh);
@@ -4277,7 +4451,7 @@ void apply_ready(Plugin& p)
 // phone's screen (up to 2.0.0 that was Phone Lock Screen, a mod of its own,
 // with a plugin of its own for what this plugin now sends). The script says
 // hello once it runs (framedvi:hello,
-// {"version":"2.0.3","wallpaper":1}: it can show a photo). This plugin tells
+// {"version":"2.1.0","wallpaper":1}: it can show a photo). This plugin tells
 // it, at its first tick, again after each hello, and whenever they change:
 //   framedvi:settings {"lock_screen":true}: lock_screen in the
 //     settings (off: the phone opens on its home, as it always did);
@@ -4288,9 +4462,9 @@ void apply_ready(Plugin& p)
 // turned on or off, what to show behind it (framedvi:lock_screen):
 //   {"photo":true,"key":"0x...","name":"framedvi_lock","width":w,
 //    "height":h,"dim":0.30}: a picture of VISE's, cut to the lock screen's
-//    shape (kLockAspect), which its script draws over its whole screen, with
-//    black `dim` strong over it (the window's darkness bar; 0 to kMaxDim,
-//    kLockDim until set) and its shades;
+//    shape (kLockAspect) and as linear light (to_linear), which its script
+//    draws over its whole screen, with black `dim` strong over it (the
+//    window's darkness bar; 0 to kMaxDim, kLockDim until set) and its shades;
 //   {"photo":false}: its own background.
 // The picture is one of VISE's (16 for everyone), always under the same name:
 // a new photo takes its place (picture_rgba replaces it), while the lock
@@ -4474,6 +4648,7 @@ void queue_lock(Plugin& p, const Picture& picture, uint8_t why, const PartState&
     job.zoom = part.zoom;
     job.x = part.x;
     job.y = part.y;
+    job.linear = true;
     p.lock_ready.reset();
     p.lock_tries = 0;
     p.lock_next_apply = 0.0;
@@ -4545,9 +4720,8 @@ void lock_screen(Plugin& p)
     if (p.settings.lock_photo && !p.state.lock.empty() && !p.lock_key && !p.lock_ready &&
         p.lock_tried != p.state.lock) {
         p.lock_tried = p.state.lock;
-        const auto list = camera_photos(p.settings);
-        if (const auto at = position(list, p.state.lock))
-            queue_lock(p, list[at - 1], kRestore, PartState{p.state.lock_zoom, p.state.lock_x, p.state.lock_y}, true);
+        if (const auto photo = find_picture(p.settings, p.state.lock))
+            queue_lock(p, *photo, kRestore, PartState{p.state.lock_zoom, p.state.lock_x, p.state.lock_y}, true);
         else
             log(VISE_LOG_INFO, "'" + utf8(p.state.lock) + "' is gone; the lock screen keeps its own background");
     }
@@ -4585,6 +4759,10 @@ void choose(Plugin& p, const Picture& picture, std::string text, const PartState
 // it is not there.
 std::optional<Picture> gallery_photo(Plugin& p)
 {
+    if (p.view.imported) {
+        const imported::File* const file = imported::by_key(p.view.key);
+        return file ? std::optional<Picture>(imported_picture(*file)) : std::nullopt;
+    }
     const uint32_t hash = p.view.hash;
     if (!hash)
         return std::nullopt;
@@ -4691,8 +4869,9 @@ void open_editor(Plugin& p, const std::string& by)
         e.serial = p.preview_serial;
         e.photo = *photo;
         e.hash = p.view.hash;
+        e.key = p.view.key;
         e.name = tip_name(*photo);
-        if (!e.name.empty())
+        if (photo->camera && !e.name.empty())
             e.name[0] = static_cast<char>(toupper(static_cast<unsigned char>(e.name[0])));
         e.width = photo->width;
         e.height = photo->height;
@@ -4852,17 +5031,21 @@ void watch_phone(Plugin& p)
                            "Gallery is off for this run");
         p.base = 0;
         view = {};
+        imported::give_up("a call into the game faulted while reading the Gallery app");
     }
+    view.imported = view.open && !view.hash && imported::by_key(view.key) != nullptr;
     p.view = view;
     // The window goes with its photo: the phone closed, the Gallery back to
     // an album, or another photo (twice in a row, not on a passing frame).
     if (p.editor_open) {
         uint32_t hash = 0;
+        uint64_t key = 0;
         {
             std::lock_guard<std::mutex> lock(p.editor_mutex);
             hash = p.editor.hash;
+            key = p.editor.key;
         }
-        if (!p.phone_open || !view.picture() || view.hash != hash) {
+        if (!p.phone_open || !view.picture() || view.hash != hash || (!hash && view.key != key)) {
             if (++p.editor_away >= 2)
                 close_editor(p, "its photo is no longer open");
         } else {
@@ -5505,6 +5688,12 @@ void VISE_CALL tick(void* user, double dt)
     watch_choice(p, notes);
 
     watch_phone(p);
+    // The Imported Photos album (2.1.0). FramedVI's own pictures not made yet
+    // (two for the home screen, one for the lock screen) keep their room.
+    const uint32_t own_slots =
+        (p.slot_keys[0] ? 0u : 1u) + (p.slot_keys[1] ? 0u : 1u) + (p.lock_key ? 0u : 1u);
+    imported::tick(p.api, (dt > 0.0 && dt < 10.0) ? dt : 0.0, p.phone_open, p.phone_open ? p.view.object : 0,
+                   own_slots);
     editor_keys(p);
 
     if (auto done = p.worker.take(); done && done->serial == p.serial) {
@@ -5521,10 +5710,8 @@ void VISE_CALL tick(void* user, double dt)
     if (!p.restore_started) {
         p.restore_started = true;
         if (!p.state.current.empty()) {
-            const auto list = camera_photos(p.settings);
-            const auto at = position(list, p.state.current);
-            if (at)
-                queue(p, list[at - 1], kRestore);
+            if (const auto photo = find_picture(p.settings, p.state.current))
+                queue(p, *photo, kRestore);
             else
                 log(VISE_LOG_INFO, "'" + utf8(p.state.current) +
                                        "' is gone; the phone keeps its own wallpaper");
@@ -5732,6 +5919,11 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         lock_screen_text += "; its script gets no photo, setting or reminders (this VISE has no events for plugins)";
     }
 
+    // The Imported Photos album (2.1.0; imported_photos.cpp).
+    log(VISE_LOG_INFO, imported::start(host, p->base, &log, p->settings.imported,
+                                       imported::folder_for(p->settings.imported_folder, p->folder),
+                                       p->settings.imported_folder.empty()));
+
     log(VISE_LOG_INFO, std::string("v") + kVersion + " ready; settings in '" + utf8(p->folder) +
                            "', camera photos from '" + utf8(p->settings.gallery) + "'" +
                            (p->state.current.empty() ? "" : ", last choice '" + utf8(p->state.current) + "'") +
@@ -5756,6 +5948,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
         (void)host->unregister_hud(host->ctx, p->hud_handle);
     if (p->have_events)
         (void)host->unsubscribe_event(host->ctx, p->hello_handle);
+    imported::stop();
     // vodka.exe's GetForegroundWindow and XInputGetState entries as they
     // were, and the wheel's hook off.
     unhold_foreground();
@@ -6257,7 +6450,7 @@ int wmain(int argc, wchar_t** argv)
     const uint64_t base = 133800000000000000ull;
 
     // 2. The camera's photos, as the game keeps them.
-    check(gallery_uid(L"GA412_267818585") == 267818585ull && gallery_uid(L"ga812_1") == 1 &&
+    check(gallery_uid(L"GA412_123456789") == 123456789ull && gallery_uid(L"ga812_1") == 1 &&
               !gallery_uid(L"GA_1") && !gallery_uid(L"GA412_") && !gallery_uid(L"GA412_12x") &&
               !gallery_uid(L"GB412_1") && !gallery_uid(L"GA412_1.part"),
           "gallery file names");
@@ -6330,7 +6523,7 @@ int wmain(int argc, wchar_t** argv)
     // The lock screen's photo and the screen chosen (1.8.0) read back.
     {
         State lock_state = saved;
-        lock_state.lock = L"camera:436450421";
+        lock_state.lock = L"camera:987654321";
         lock_state.lock_stamp = 1234;
         lock_state.lock_zoom = 1.75;
         lock_state.lock_x = -0.5;
@@ -6448,10 +6641,18 @@ int wmain(int argc, wchar_t** argv)
                   !json_bool("{\"x\":\"lock_screen\"}", "lock_screen"),
               "its settings: the lock screen on or off");
     }
+    // The settings 1.2.0 to 1.6.0 had for the Wallpaper tile, or their notes.
+    const auto has_tile = [](const std::string& text) {
+        for (const char* part : {"camera=", "pictures=", "; camera:", "; pictures:"}) {
+            if (text.rfind(part, 0) == 0 || text.find(std::string("\n") + part) != std::string::npos)
+                return true;
+        }
+        return false;
+    };
     const Settings settings = load_settings(folder);
     const auto ini = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
-    check(ini && *ini == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
-              ini->find("camera") == std::string::npos && ini->find("pictures") == std::string::npos &&
+    check(ini && *ini == new_settings() &&
+              !has_tile(*ini) &&
               ini->find(kTipsLine) != std::string::npos,
           "default settings file written (no camera or pictures since 1.7.0)");
     check(settings.gallery == gallery_folder() && std::abs(settings.aspect - 0.64) < 1e-9 &&
@@ -6475,14 +6676,16 @@ int wmain(int argc, wchar_t** argv)
           "gallery_key P and the window's keys Left Right Up Down U O F Space R unless set");
     const auto upgraded = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
     check(upgraded && upgraded->rfind("aspect=0.5625\n", 0) == 0 && upgraded->find("tips=0") != std::string::npos &&
-              upgraded->find("camera") == std::string::npos && upgraded->find("pictures") == std::string::npos &&
+              !has_tile(*upgraded) &&
               upgraded->find("\r\ngallery_key=P\r\n") != std::string::npos &&
               upgraded->find("\r\nmove_left_key=Left\r\n") != std::string::npos &&
               upgraded->find("\r\nset_key=Space\r\ncancel_key=R\r\n") != std::string::npos &&
               upgraded->find("adjust") == std::string::npos,
           "a settings file of 1.2.0 gets the new settings added, its own kept, camera and pictures gone");
-    // gallery_key's block as 1.4.0 to 1.5.2 wrote it (P set the photo in the window too).
-    std::string gallery140 = kGallerySettings;
+    // gallery_key's block as 1.6.0 to 2.0.3 wrote it (the camera's photos
+    // alone), and as 1.4.0 to 1.5.2 did (P set the photo in the window too).
+    const std::string gallery203 = std::string("\r\n") + kGalleryComment203 + "gallery_key=P\r\n";
+    std::string gallery140 = gallery203;
     gallery140.replace(gallery140.find(kGalleryLine), std::strlen(kGalleryLine), kGalleryLine140);
     // What 1.3.0 wrote: its gallery_key comment and adjust go, the window's keys come in their place.
     for (const char* adjust : {"adjust=1\r\n", "adjust=0\r\n"}) {
@@ -6491,7 +6694,7 @@ int wmain(int argc, wchar_t** argv)
         write_file(folder + L"\\FramedVI.ini", v130);
         const Settings from130 = load_settings(folder);
         const auto text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
-        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
+        check(text && *text == new_settings() &&
                   default_keys(from130),
               "a settings file of 1.3.0 is brought up to date (as a new one would be written)");
         const Settings again = load_settings(folder);
@@ -6504,7 +6707,7 @@ int wmain(int argc, wchar_t** argv)
         write_file(folder + L"\\FramedVI.ini", v140);
         const Settings from140 = load_settings(folder);
         const auto text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
-        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
+        check(text && *text == new_settings() &&
                   default_keys(from140),
               "a settings file of 1.4.0 gets this version's keys");
         // One whose keys were changed keeps them, and its comment; it gets
@@ -6516,9 +6719,9 @@ int wmain(int argc, wchar_t** argv)
         const auto kept_text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
         std::string want = mine;
         want.replace(0, std::strlen(kDefaultSettings160), kDefaultSettings);
-        want.replace(want.find(kGalleryLine140), std::strlen(kGalleryLine140), kGalleryLine);
+        want.replace(want.find(gallery140), gallery140.size(), kGallerySettings);
         want.insert(want.find("\r\ncancel_key=") + 2, "set_key=Space\r\n");
-        want += kLockSettings;
+        want += std::string(kLockSettings) + kImportedSettings;
         check(kept_text && *kept_text == want && kept.keys.editor[kLeft] == 'Q' && kept.keys.editor[kRight] == '6' &&
                   kept.keys.editor[kSet] == VK_SPACE,
               "a 1.4.0 file with a key changed keeps its keys, and gets set_key (Space) above cancel_key");
@@ -6529,7 +6732,7 @@ int wmain(int argc, wchar_t** argv)
         write_file(folder + L"\\FramedVI.ini", v141);
         const Settings from141 = load_settings(folder);
         const auto text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
-        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
+        check(text && *text == new_settings() &&
                   default_keys(from141),
               "a settings file of 1.4.1 to 1.5.2 gets the arrows, F, Space and R, and no zoom keys, as a new one "
               "has");
@@ -6578,8 +6781,7 @@ int wmain(int argc, wchar_t** argv)
                   lookup(parse_pairs(lf), L"set_key") == L"Space",
               "a file with LF line ends: set_key with LF too");
         // From 1.6.0 on J L I K are a choice like any other.
-        std::string chosen = modsettings::set_lines(std::string(kDefaultSettings) + kGallerySettings +
-                                                        kEditorSettings + kLockSettings,
+        std::string chosen = modsettings::set_lines(new_settings(),
                                                     {{"move_left_key", "J"},
                                                      {"move_right_key", "L"},
                                                      {"move_up_key", "I"},
@@ -6590,27 +6792,27 @@ int wmain(int argc, wchar_t** argv)
     // What 1.6.0 wrote (as a player's file is): camera and pictures go, with
     // their comments, and tips gets its comment of now; the rest stays.
     {
-        const std::string v160 = std::string(kDefaultSettings160) + kGallerySettings + kEditorSettings;
+        const std::string v160 = std::string(kDefaultSettings160) + gallery203 + kEditorSettings;
         write_file(folder + L"\\FramedVI.ini", v160);
         const Settings from160 = load_settings(folder);
         const auto text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
-        check(text && *text == std::string(kDefaultSettings) + kGallerySettings + kEditorSettings + kLockSettings &&
+        check(text && *text == new_settings() &&
                   default_keys(from160) && from160.tips,
               "a settings file of 1.6.0 loses camera and pictures and gets the tips comment of now");
         std::string again = *text;
         check(!upgrade_settings(again), "and needs no upgrade after that");
         std::string mine = modsettings::set_lines(
             v160, {{"camera", "0"}, {"pictures", "D:\\pics"}, {"tips", "0"}, {"fit_key", "M"}});
-        check(upgrade_settings(mine) && mine.find("camera") == std::string::npos &&
-                  mine.find("pictures") == std::string::npos && mine.find(kTipsLine) != std::string::npos &&
+        check(has_tile(mine) && upgrade_settings(mine) && !has_tile(mine) &&
+                  mine.find(kTipsLine) != std::string::npos &&
                   lookup(parse_pairs(mine), L"tips") == L"0" && lookup(parse_pairs(mine), L"fit_key") == L"M",
               "camera and pictures go whatever they said; tips and the keys keep their own");
     }
     // The lock screen's settings (lock_screen 2.0.0, lock_screen_photo
     // 1.8.0): at the end of a file of 1.7.0, on unless they say 0.
     {
-        const std::string v170 = std::string(kDefaultSettings) + kGallerySettings + kEditorSettings;
-        const std::string now = v170 + kLockSettings;
+        const std::string v170 = std::string(kDefaultSettings) + gallery203 + kEditorSettings;
+        const std::string now = new_settings();
         write_file(folder + L"\\FramedVI.ini", v170);
         const Settings from170 = load_settings(folder);
         const auto text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
@@ -6618,8 +6820,10 @@ int wmain(int argc, wchar_t** argv)
               "a settings file of 1.7.0 gets lock_screen and lock_screen_photo at the end, as a new one has");
         check(now.find("cancel_key=R\r\n\r\n; lock_screen:") != std::string::npos &&
                   now.find("\r\nlock_screen=1\r\n\r\n; lock_screen_photo:") != std::string::npos &&
-                  now.size() >= 23 && now.compare(now.size() - 23, 23, "\r\nlock_screen_photo=1\r\n") == 0,
-              "lock_screen, then lock_screen_photo, a blank line before each");
+                  now.find("\r\nlock_screen_photo=1\r\n\r\n; imported_photos:") != std::string::npos &&
+                  now.find("\r\nimported_photos=1\r\n\r\n; imported_folder:") != std::string::npos &&
+                  now.rfind("\r\nimported_folder=\r\n") == now.size() - std::strlen("\r\nimported_folder=\r\n"),
+              "lock_screen, lock_screen_photo, imported_photos, imported_folder, a blank line before each");
         // 1.8.0's file: lock_screen before lock_screen_photo, whose comment
         // is now's (no "with Phone Lock Screen"); a photo turned off stays off.
         for (const char* photo : {"lock_screen_photo=1\r\n", "lock_screen_photo=0\r\n"}) {
@@ -6674,6 +6878,43 @@ int wmain(int argc, wchar_t** argv)
                   lf180.find("cancel_key=R\n\n; lock_screen:") != std::string::npos &&
                   lf180.find("\nlock_screen=1\n\n; lock_screen_photo: the wallpaper window") != std::string::npos,
               "1.8.0's file with LF line ends: lock_screen and the new comment with LF too");
+        // (2.1.0) What 2.0.0 to 2.0.3 wrote: gallery_key's comment of now, and
+        // the Imported Photos album's settings at the end.
+        {
+            const std::string v203 = v170 + kLockSettings;
+            write_file(folder + L"\\FramedVI.ini", v203);
+            const Settings from203 = load_settings(folder);
+            const auto text203 = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
+            check(text203 && *text203 == now && from203.imported && from203.imported_folder.empty() &&
+                      default_keys(from203),
+                  "a settings file of 2.0.3 becomes as a new one is: imported_photos on, imported_folder empty");
+            const std::string mine = modsettings::set_lines(v203, {{"gallery_key", "O"}, {"tips", "0"}, {"lock_screen", "0"}});
+            std::string mine_up = mine;
+            check(upgrade_settings(mine_up) &&
+                      mine_up == modsettings::set_lines(now, {{"gallery_key", "O"}, {"tips", "0"}, {"lock_screen", "0"}}),
+                  "one with settings changed keeps them");
+            std::string lf203 = v203;
+            for (auto at = lf203.find("\r\n"); at != std::string::npos; at = lf203.find("\r\n", at))
+                lf203.erase(at, 1);
+            std::string want_lf = now;
+            for (auto at = want_lf.find("\r\n"); at != std::string::npos; at = want_lf.find("\r\n", at))
+                want_lf.erase(at, 1);
+            check(upgrade_settings(lf203) && lf203 == want_lf, "with LF line ends: all of it with LF");
+            const std::string own = modsettings::set_lines(now, {{"imported_photos", "0"}, {"imported_folder", "D:\\My = pics"}});
+            write_file(folder + L"\\FramedVI.ini", own);
+            const Settings own_folder = load_settings(folder);
+            const auto own_text = read_file(folder + L"\\FramedVI.ini", 64 * 1024);
+            check(!own_folder.imported && own_folder.imported_folder == L"D:\\My = pics" && own_text && *own_text == own,
+                  "imported_photos=0 and a folder of the player's: read, and the file stays");
+            std::string alone = v203 + "imported_photos=0\r\n";
+            check(upgrade_settings(alone) && lookup(parse_pairs(alone), L"imported_photos") == L"0" &&
+                      alone.find("\r\n; imported_folder:") != std::string::npos,
+                  "a file with imported_photos alone keeps it and gets imported_folder");
+            std::string folder_alone = v203 + "imported_folder=E:\\p\r\n";
+            check(upgrade_settings(folder_alone) && lookup(parse_pairs(folder_alone), L"imported_folder") == L"E:\\p" &&
+                      lookup(parse_pairs(folder_alone), L"imported_photos") == L"1",
+                  "and one with imported_folder alone gets imported_photos");
+        }
         std::string short_file = "tips=0";
         check(upgrade_settings(short_file) && short_file.rfind("tips=0\r\n", 0) == 0 &&
                   lookup(parse_pairs(short_file), L"lock_screen_photo") == L"1" &&
@@ -6685,7 +6926,7 @@ int wmain(int argc, wchar_t** argv)
               "a file ending without a line end: lock_screen after one");
         // As Manage Mods reads them: On/Off switches (their notes name no
         // numbers), and their notes say nothing of when the file is read.
-        for (const char* comment : {kLockScreenComment, kLockPhotoComment}) {
+        for (const char* comment : {kLockScreenComment, kLockPhotoComment, kImportedComment}) {
             std::string notes = comment;
             for (auto& c : notes)
                 c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
@@ -6694,7 +6935,8 @@ int wmain(int argc, wchar_t** argv)
                                      "while playing", "while you play", "restart", "at game start", "at start",
                                      "when the game starts", "next start", "game starts again"})
                 plain_notes = plain_notes && notes.find(word) == std::string::npos;
-            check(plain_notes, "lock_screen's and lock_screen_photo's notes: no numbers, no word of when the file is read");
+            check(plain_notes, "the switches' notes (lock_screen, lock_screen_photo, imported_photos): no numbers, no "
+                               "word of when the file is read");
         }
     }
     // 1.3.0's file with its comment changed: the window's keys are added at the end.
@@ -6832,8 +7074,7 @@ int wmain(int argc, wchar_t** argv)
                   lookup(parse_pairs(no_window), L"cancel_key") == L"R",
               "an upgrade keeps a key added at the end (no window keys yet)");
         // The page's write: one line changed, read as the new key.
-        const std::string page_wrote = modsettings::set_lines(std::string(kDefaultSettings) + kGallerySettings +
-                                                                  kEditorSettings + kLockSettings,
+        const std::string page_wrote = modsettings::set_lines(new_settings(),
                                                               {{"move_left_key", "H"}, {"zoom_in_key", "J"}});
         const Keys changed = read_keys(parse_pairs(page_wrote));
         std::string unchanged = page_wrote;
@@ -6935,6 +7176,58 @@ int wmain(int argc, wchar_t** argv)
         check(std::strncmp(kDefaultSettings, kHeaderLine, std::strlen(kHeaderLine)) == 0 &&
                   std::strncmp(kDefaultSettings160, kHeaderLine200, std::strlen(kHeaderLine200)) == 0,
               "the settings' first line, now and up to 2.0.0");
+    }
+
+    // 4c. (2.1.0) Imported Photos: its folder, its files' names, and state.ini's.
+    {
+        const std::wstring photos = folder + L"\\mods\\FramedVI\\My photos";
+        SetEnvironmentVariableW(L"FRAMEDVI_TEST_DIR", folder.c_str());
+        check(imported::folder_for(L"D:\\pics\\", L"M:\\mod") == L"D:\\pics" &&
+                  imported::folder_for(L"D:\\", L"M:\\mod") == L"D:\\" &&
+                  imported::folder_for(L"My photos", folder + L"\\mods\\FramedVI") == photos &&
+                  imported::folder_for(L"%FRAMEDVI_TEST_DIR%\\x", L"M:\\mod") == folder + L"\\x" &&
+                  imported::folder_for(L"\"D:\\my pics\"", L"M:\\mod") == L"D:\\my pics",
+              "imported_folder: a full path, one in the mod's folder, one with %NAMES%, one in quotes");
+        SetEnvironmentVariableW(L"FRAMEDVI_TEST_DIR", nullptr);
+        const std::wstring own = imported::folder_for({}, L"M:\\mod");
+        check(own.size() > 16 && own.compare(own.size() - 16, 16, L"\\Imported Photos") == 0,
+              "empty: Imported Photos in the Pictures folder");
+        check(imported::picture_name(L"a.jpg") && imported::picture_name(L"b.c.WebP") && imported::picture_name(L"x.GIF") &&
+                  !imported::picture_name(L"jpg") && !imported::picture_name(L"a.mp4") && !imported::picture_name(L"a.") &&
+                  !imported::picture_name(L"a.jpg.txt"),
+              "picture files by their names");
+        const std::wstring odd_name = L"kes\u00E4 = 1; [x] #2 (1).jpg";
+        make_folders(photos);
+        write_file(photos + L"\\" + odd_name, "not looked into here");
+        // Off, as a test has no game: the folder is still where a set picture is looked for.
+        imported::start(nullptr, 0, nullptr, false, photos, false);
+        State with;
+        with.current = kImportedPrefix + odd_name;
+        with.current_stamp = 5;
+        with.lock = L"imported:gone.png";
+        with.zoom = 1.5;
+        check(save_state(folder, with) && load_state(folder).current == with.current &&
+                  load_state(folder).lock == L"imported:gone.png",
+              "state.ini keeps a picture file's name whatever it holds (= ; # [ and \xC3\xA4)");
+        const auto there = find_picture(settings, load_state(folder).current);
+        check(there && !there->camera && there->path == photos + L"\\" + odd_name && there->name == with.current &&
+                  there->stamp > ticks(1700000000ull) && !find_picture(settings, L"imported:gone.png") &&
+                  !find_picture(settings, L"imported:..\\..\\x.jpg") && !find_picture(settings, L"imported:") &&
+                  !find_picture(settings, L"camera:77777"),
+              "it is found in the folder by it; one that is gone, or a path, is not");
+        check(tip_name(*there) == "kes\xC3\xA4 = 1; [x] #2 (1).jpg", "a tip calls it by its file's name");
+        imported::stop();
+        check(short_name(L"a~b.jpg") == "a-b.jpg" && short_name(std::wstring(44, L'x')) == std::string(44, 'x') &&
+                  short_name(std::wstring(80, L'a') + L"zzzzzzzzzz.jpg") == std::string(27, 'a') + "...zzzzzzzzzz.jpg",
+              "a long name loses its middle, and ~ (the game's text codes)");
+        const std::wstring faces = L"\xD83D\xDE00";   // one character of two halves
+        std::wstring many;
+        for (int i = 0; i < 40; ++i)
+            many += faces;
+        const std::string faces1 = short_name(L"x" + many + L".jpg"), faces2 = short_name(many + L".jpg");
+        check(faces1.find("\xEF\xBF\xBD") == std::string::npos && faces2.find("\xEF\xBF\xBD") == std::string::npos &&
+                  faces1.find("...") != std::string::npos,
+              "never cut inside a character");
     }
 
     // 4b. The part shown: where the wallpaper window's keys move it.
@@ -7093,6 +7386,47 @@ int wmain(int argc, wchar_t** argv)
             darker.dim = 5.0;
             check(decode(factory.Get(), darker).dim == kMaxDim, "darkness past 80 % is 80 %");
         }
+        // (2.1.0) The lock screen's photo: as linear light, on average exactly.
+        {
+            const auto average = [](int v, uint32_t w, uint32_t h, int& low, int& high) {
+                std::vector<uint8_t> flat(static_cast<std::size_t>(w) * h * 4u);
+                for (std::size_t i = 0; i < flat.size(); ++i)
+                    flat[i] = i % 4 == 3 ? 77 : static_cast<uint8_t>(v);
+                to_linear(flat, w, h);
+                double sum = 0.0;
+                low = 255, high = 0;
+                for (std::size_t i = 0; i < flat.size(); ++i) {
+                    if (i % 4 == 3) {
+                        if (flat[i] != 77)
+                            return -1.0;
+                        continue;
+                    }
+                    sum += flat[i];
+                    low = std::min<int>(low, flat[i]);
+                    high = std::max<int>(high, flat[i]);
+                }
+                return sum / (3.0 * w * h);
+            };
+            bool exact = true;
+            for (const int v : {5, 20, 32, 64, 96, 128, 190, 250}) {
+                const double s = v / 255.0, want = 255.0 * (s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4));
+                int low = 0, high = 0;
+                const double got = average(v, 120, 200, low, high);
+                exact = exact && close_to(got, want, 0.05) && low >= std::floor(want) && high <= std::ceil(want);
+            }
+            check(exact, "the lock screen's photo as linear light: each value exactly, on average, in the two steps around it");
+            int low = 0, high = 0;
+            check(average(0, 33, 7, low, high) == 0.0 && average(255, 33, 7, low, high) == 255.0 &&
+                      average(128, 1, 1, low, high) == 55.0,
+                  "black stays black and white white; one pixel alone too");
+            Job lock_job = job;
+            lock_job.linear = true;
+            const Decoded lit = decode(factory.Get(), lock_job);
+            bool darker_middles = lit.ok && c.ok && lit.rgba.size() == c.rgba.size() && lit.rgba != c.rgba;
+            for (std::size_t i = 0; darker_middles && i < c.rgba.size(); ++i)
+                darker_middles = i % 4 == 3 ? lit.rgba[i] == 255 : lit.rgba[i] <= c.rgba[i] + 1;
+            check(darker_middles, "a job for the lock screen gives its part so, still solid");
+        }
         // The window's copy: all of the photo.
         Job preview = job;
         preview.preview = true;
@@ -7105,6 +7439,91 @@ int wmain(int argc, wchar_t** argv)
             dark_preview.dim = 0.5;
             const Decoded copy = decode(factory.Get(), dark_preview);
             check(copy.ok && copy.rgba == small_copy.rgba, "the window's copy is never darkened (its phones show it)");
+        }
+
+        // 5b. (2.1.0) Picture files: which way up, and what is see-through.
+        {
+            // The upright picture: 3 x 2 pixels, each its own number; and how a
+            // file of each orientation stores it (EXIF: where its first row
+            // and column are).
+            constexpr int W = 3, H = 2;
+            const auto pixel = [](int x, int y) { return static_cast<uint8_t>(10 + y * W + x); };
+            bool turned = true, areas = true;
+            for (uint16_t o = 1; o <= 8; ++o) {
+                const bool side = picture_file::on_its_side(o);
+                const int fw = side ? H : W, fh = side ? W : H;
+                std::vector<uint8_t> file(static_cast<std::size_t>(fw) * fh * 4u);
+                for (int fy = 0; fy < fh; ++fy) {
+                    for (int fx = 0; fx < fw; ++fx) {
+                        // The upright pixel the file's row fy and column fx hold.
+                        int x = 0, y = 0;
+                        switch (o) {
+                        case 1: x = fx; y = fy; break;                       // row 0 on top, column 0 left
+                        case 2: x = W - 1 - fx; y = fy; break;               // top, right
+                        case 3: x = W - 1 - fx; y = H - 1 - fy; break;       // bottom, right
+                        case 4: x = fx; y = H - 1 - fy; break;               // bottom, left
+                        case 5: x = fy; y = fx; break;                       // left, top
+                        case 6: x = W - 1 - fy; y = fx; break;               // right, top
+                        case 7: x = W - 1 - fy; y = H - 1 - fx; break;       // right, bottom
+                        default: x = fy; y = H - 1 - fx; break;              // left, bottom
+                        }
+                        std::fill_n(&file[static_cast<std::size_t>(fy * fw + fx) * 4u], 4, pixel(x, y));
+                    }
+                }
+                std::vector<uint8_t> up = file;
+                picture_file::turn_upright(up, W, H, o);
+                for (int y = 0; y < H; ++y) {
+                    for (int x = 0; x < W; ++x)
+                        turned = turned && up[static_cast<std::size_t>(y * W + x) * 4u] == pixel(x, y);
+                }
+                // The part from 1, 0, two wide and one tall: cut out of the file, then turned.
+                const auto a = picture_file::area_in_file({1, 0, 2, 1}, W, H, o);
+                areas = areas && a.w * a.h == 2 && a.x >= 0 && a.y >= 0 && a.x + a.w <= fw && a.y + a.h <= fh;
+                std::vector<uint8_t> piece;
+                for (int fy = a.y; areas && fy < a.y + a.h; ++fy) {
+                    for (int fx = a.x; fx < a.x + a.w; ++fx)
+                        piece.insert(piece.end(), 4u, file[static_cast<std::size_t>(fy * fw + fx) * 4u]);
+                }
+                picture_file::turn_upright(piece, 2, 1, o);
+                areas = areas && piece.size() == 8 && piece[0] == pixel(1, 0) && piece[4] == pixel(2, 0);
+            }
+            check(turned, "a picture of each of the eight EXIF orientations is turned upright");
+            check(areas, "and a part of it is cut from the right place of its file");
+            // A PNG with a see-through half and a half-clear corner.
+            Decoded clear;
+            clear.width = 64;
+            clear.height = 100;
+            clear.rgba.resize(64u * 100u * 4u);
+            for (std::size_t i = 0; i < 64u * 100u; ++i) {
+                const std::size_t x = i % 64, y = i / 64;
+                uint8_t* const px = &clear.rgba[i * 4];
+                px[0] = 200, px[1] = 100, px[2] = 50, px[3] = 255;
+                if (x < 32)
+                    px[0] = 255, px[1] = 255, px[2] = 255, px[3] = 0;   // white, seen through
+                else if (y < 50)
+                    px[3] = 128;
+            }
+            Job see;
+            see.serial = 1;
+            see.picture = {L"imported:clear.png", 0, folder + L"\\clear.png", false};
+            check(save_png(factory.Get(), see.picture.path, clear), "a PNG with see-through parts made");
+            const Decoded flat = decode(factory.Get(), see);
+            const auto at = [&flat](std::size_t x, std::size_t y) { return &flat.rgba[(y * flat.width + x) * 4]; };
+            check(flat.ok && flat.width == 64 && flat.height == 100 && at(5, 50)[0] == 0 && at(5, 50)[1] == 0 &&
+                      at(5, 50)[3] == 255 && std::abs(at(50, 20)[0] - 100) <= 1 && std::abs(at(50, 20)[1] - 50) <= 1 &&
+                      at(50, 80)[0] == 200 && at(50, 80)[1] == 100 && at(50, 80)[2] == 50,
+                  "see-through parts are black in a wallpaper, half-clear ones half as light");
+            see.zoom = 2.0;
+            const Decoded edge = decode(factory.Get(), see);
+            bool no_white = edge.ok;
+            for (std::size_t i = 0; no_white && i + 3 < edge.rgba.size(); i += 4)
+                no_white = edge.rgba[i + 2] <= 75;   // blue: 50 in the picture, 255 in that white
+            check(no_white, "scaled up: none of the white that was seen through comes in at the edge");
+            see.picture.path = folder + L"\\page.jpg";
+            write_file(see.picture.path, "<!DOCTYPE html><html><body>not a picture</body></html>");
+            check(decode(factory.Get(), see).error == "a web page, not a picture", "why a file can't be read, said plainly");
+            see.picture.path = folder + L"\\gone.jpg";
+            check(decode(factory.Get(), see).error.rfind("the file is not there, 0x", 0) == 0, "a file that is gone too");
         }
 
         // 6. The wallpaper window, painted as VISE's overlay would.
@@ -7401,6 +7820,56 @@ int wmain(int argc, wchar_t** argv)
                 std::wstring path = argv[2];
                 path += L".window-" + std::wstring(m.name) + L"-1080p.png";
                 save_png(factory.Get(), path, picture);
+            }
+        }
+        // (2.1.0) Picture files of any shape, with long names.
+        {
+            struct Shape {
+                uint32_t w, h;
+                const wchar_t* name;
+            } shapes[] = {{4000, 500, L"wide"}, {500, 4000, L"tall"}, {24, 24, L"tiny"}, {1080, 2340, L"phone"}};
+            for (const auto& shape : shapes) {
+                Decoded photo;
+                UINT pw = 0, ph = 0;
+                preview_size(shape.w, shape.h, pw, ph);
+                photo.width = pw;
+                photo.height = ph;
+                photo.rgba.resize(static_cast<std::size_t>(pw) * ph * 4u);
+                for (std::size_t i = 0; i < static_cast<std::size_t>(pw) * ph; ++i) {
+                    uint8_t* const px = &photo.rgba[i * 4];
+                    px[0] = static_cast<uint8_t>((i % pw) * 255u / pw);
+                    px[1] = static_cast<uint8_t>((i / pw) * 255u / ph);
+                    px[2] = 160;
+                    px[3] = 255;
+                }
+                for (int target = 0; target < kTargets; ++target) {
+                    EditorScreen own = screen;
+                    own.name = short_name(L"a picture from the internet with a really long name (1920x1080) copy 2.jpeg");
+                    own.width = shape.w;
+                    own.height = shape.h;
+                    own.part = PartState{};
+                    own.screens = true;
+                    own.target = target;
+                    own.keys = editor_hints(shown_settings.keys, own.width, own.height,
+                                            target_aspect(target, own.aspect), own.part, true);
+                    TestCanvas canvas(1920, 1080);
+                    canvas.photo = &photo;
+                    const EditorLayout L = draw_editor(test_painter(canvas, gdi, true), 1920.0f, 1080.0f, own);
+                    check(inside(L.window, Box{0, 0, 1920, 1080}) && inside(L.photo, L.window) &&
+                              inside(L.frame, L.photo, 1.0) && inside(L.phone, L.window) && L.frame.w > 0.0 &&
+                              L.photo.x + L.photo.w < L.phone.x,
+                          "the window fits a picture of any shape");
+                    if (argc >= 3 && target != kLockScreen) {
+                        Decoded picture;
+                        picture.width = 1920;
+                        picture.height = 1080;
+                        picture.rgba = canvas.rgba;
+                        std::wstring path = argv[2];
+                        path += L".window-file-" + std::wstring(shape.name) + (target == kBothScreens ? L"-both" : L"") +
+                                L".png";
+                        save_png(factory.Get(), path, picture);
+                    }
+                }
             }
         }
         // Before the photo is read: its place says so.

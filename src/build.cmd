@@ -1,6 +1,7 @@
 @echo off
 rem Builds FramedVI.asi (a VISE native plugin) and framedvi_test.exe
 rem (a console test of the parts that need no game) beside this script.
+rem framedvi.cpp is the plugin; imported_photos.cpp its Imported Photos album.
 rem
 rem VISE_INCLUDE: folders holding vise.h and vise\game_ui.hpp (default: the
 rem copies in .\include). Needs Visual Studio 2022 (or its Build Tools) with C++.
@@ -17,9 +18,10 @@ if not defined VS_PATH (
 call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1 || exit /b 1
 
 set FLAGS=/nologo /std:c++17 /O2 /EHsc /MT /W4 /permissive- /utf-8 /DUNICODE /D_UNICODE %VISE_INCLUDE%
-set LIBS=windowscodecs.lib ole32.lib shlwapi.lib user32.lib
+set LIBS=windowscodecs.lib ole32.lib shell32.lib shlwapi.lib user32.lib
 
-cl %FLAGS% /DFRAMEDVI_TEST /Fo:framedvi_test.obj framedvi.cpp /Fe:framedvi_test.exe /link %LIBS% gdi32.lib xinput.lib || exit /b 1
-cl %FLAGS% /LD /Fo:framedvi.obj framedvi.cpp /Fe:FramedVI.asi /link /DLL %LIBS% || exit /b 1
+cl %FLAGS% /c /Fo:imported_photos.obj imported_photos.cpp || exit /b 1
+cl %FLAGS% /DFRAMEDVI_TEST /Fo:framedvi_test.obj framedvi.cpp imported_photos.obj /Fe:framedvi_test.exe /link %LIBS% gdi32.lib xinput.lib || exit /b 1
+cl %FLAGS% /LD /Fo:framedvi.obj framedvi.cpp imported_photos.obj /Fe:FramedVI.asi /link /DLL %LIBS% || exit /b 1
 del /q *.obj *.exp *.lib 2>nul
 echo Built FramedVI.asi and framedvi_test.exe
