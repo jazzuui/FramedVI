@@ -5,9 +5,9 @@ A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1
 > [!WARNING]
 > FramedVI has been tested with one set of mods, and with a controller simulated through XInput (not yet with a physical one). It may not work with other mods, other versions of VODKA or VISE, or other keyboards and controllers. If something goes wrong, [remove it](#removing-it).
 
-![Left, the lock screen with the time, the weather and the reminders over a camera photo; right, the home screen with the same photo](docs/phone-screens.jpg)
+![Left, the lock screen with the time, the weather and the reminders over a picture; right, the home screen with another picture](docs/phone-screens.jpg)
 
-*Left: the lock screen. Right: the home screen, after Up. Both from the game, with the same camera photo.*
+*Left: the lock screen. Right: the home screen, after Up. Both from the game, each with a picture of its own.*
 
 - **From the Gallery:** open one of your photos and press **P** (on a controller, click the right stick). A window opens where you choose the part of the photo the phone shows, and where it goes: the home screen, the lock screen or both. Press **Space** (or **A**) to set it.
 - **Your own pictures:** put them in the folder `Imported Photos` in your Pictures folder, and they show up as an album in the phone's Gallery. The same window sets them.
