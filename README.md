@@ -17,6 +17,8 @@ A [VISE](https://github.com/letilav0/VISE) plugin for GTA VI (Xbox build 1.0.2.1
 
 **[Download FramedVI 2.1.0](https://github.com/jazzuui/FramedVI/releases/latest)**
 
+**Fluxer server:** [midnightswan.dev/fluxer](https://midnightswan.dev/fluxer), for questions, ideas and news.
+
 FramedVI was called Phone Wallpaper before 2.0.0. From 2.0.1 its files have the new name too (`FramedVI.asi`, `FramedVI.ini`); coming from an earlier version, see [Installing](#installing).
 
 ## What you need
