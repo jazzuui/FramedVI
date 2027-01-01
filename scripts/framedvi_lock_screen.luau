@@ -21,7 +21,7 @@
 -- A photo behind it: the plugin (the wallpaper window's Lock screen choice) sends a picture it
 -- holds, cut to the screen's shape (event framedvi:lock_screen), after this script's
 -- hello says it can show one (wallpaper = 1). The photo is darkened so the text stays readable.
-local VERSION = "2.1.0"
+local VERSION = "2.1.1"
 local DEBUG = false -- true: log each step of the lock (for tests)
 
 local D = require("ui_kit_draw")

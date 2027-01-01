@@ -1,10 +1,11 @@
 @echo off
 rem Builds the stand-in vise_core.dll, and fake_host.exe and album_test.exe,
 rem which drive FramedVI.asi the way VISE does (album_test.exe: the Imported
-rem Photos album, in a made-up game). Then run, from this folder:
+rem Photos album, in a made-up game). Then run, from this folder, with the
+rem folders' full paths:
 rem   fake_host.exe ..\FramedVI.asi <photo.jpg, 960x536> <empty scratch folder>
 rem   python -I -B make_pictures.py .
-rem   album_test.exe ..\FramedVI.asi pictures <another empty scratch folder>
+rem   album_test.exe ..\FramedVI.asi "%CD%\pictures" <another empty scratch folder>
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"

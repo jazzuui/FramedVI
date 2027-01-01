@@ -86,7 +86,9 @@
 // cursor shows, and the game gets no keys, mouse buttons, wheel or
 // controller, as when the player switches to another window. So the keys and
 // buttons the window uses are its own while it is open; while the card offers
-// the window, the right stick's click is the plugin's. A key can also be
+// the window, the right stick's click is the plugin's, and so is the key that
+// opens it (2.1.1: another mod can have that key for something else; see "the
+// key that opens the window"). A key can also be
 // named by the character it types without Shift: Ö is the key that types it
 // on the keyboard's layout (VK_OEM_3 on a Finnish one). A card at the left of
 // the screen offers P (or the right stick's click) while a photo is open. The
@@ -159,7 +161,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr const char* kVersion = "2.1.0";
+constexpr const char* kVersion = "2.1.1";
 // phone_home_background_01, the phone's first stock wallpaper: "the phone's
 // own" when the one the game shows was never read.
 constexpr uint64_t kStockWallpaper = 0xC58E8A5D46542B25ull;
@@ -238,6 +240,14 @@ constexpr double kWheelZoom = 1.1;
 // down, at most this long (ms).
 constexpr uint64_t kHoldMs = 400;
 constexpr uint64_t kReleaseMs = 1000;
+// (2.1.1) While the card offers the window, its key is kept from the game this
+// long past each frame (ms).
+constexpr uint64_t kTakeKeyMs = 300;
+// (2.1.1) The game is paused (its pause menu is open) when VISE's tick, which
+// stands still then, has not come for this long (ms) and this many frames of
+// the overlay (a game that stutters draws none either).
+constexpr uint64_t kPausedMs = 500;
+constexpr uint32_t kPausedFrames = 15;
 // The controller in the wallpaper window (1.6.0), by XInput's buttons: the
 // D-pad and the right stick move the part, LB and RB zoom, X fits, A sets
 // and B cancels. While the card offers the window, the right stick's click
@@ -2972,10 +2982,112 @@ std::string hold_foreground(HMODULE module)
     return {};
 }
 
+// ------------------------------------------- the key that opens the window ----
+// (2.1.1) P opens the window, and another mod can have P for something else:
+// RefinedVI, which gives each of the game's actions a key of its own, opens the
+// pause menu with it, and both came at once. The game's keyboard is what VODKA
+// reads with GetAsyncKeyState, which vodka.exe calls through its import table,
+// and RefinedVI asks through the same entry. So while the card offers the
+// window the plugin answers there that its key is not down; taken while down,
+// it stays taken until it is let go. All other keys, and the plugin's own calls
+// and VISE's (import tables of their own), are answered as they are. Nothing is
+// changed on disk, and the entry is put back at shutdown.
+
+using KeyStateFn = SHORT(WINAPI*)(int);
+std::atomic<KeyStateFn> g_key_state{nullptr};          // what the entry held before
+std::atomic<KeyStateFn> g_user32_key_state{nullptr};   // user32's own
+std::vector<std::pair<void**, void*>> g_key_slots;     // the entries pointed here, and what they held
+std::atomic<uint32_t> g_take_key{0};                   // the key kept from the game
+std::atomic<uint64_t> g_take_key_until{0};             // GetTickCount64: kept until then
+std::atomic<bool> g_take_key_held[2];                  // taken while down, not let go since (the key; its number pad twin)
+
+SHORT WINAPI held_key_state(int vk)
+{
+    KeyStateFn real = g_key_state.load(std::memory_order_relaxed);
+    if (!real || real == &held_key_state)
+        real = g_user32_key_state.load(std::memory_order_relaxed);
+    const SHORT state = real && real != &held_key_state ? real(vk) : SHORT{0};
+    const uint32_t key = g_take_key.load(std::memory_order_relaxed);
+    if (!key || vk <= 0 || !is_key(static_cast<uint32_t>(vk), key))
+        return state;
+    auto& held = g_take_key_held[static_cast<uint32_t>(vk) == key ? 0 : 1];
+    if (GetTickCount64() >= g_take_key_until.load(std::memory_order_relaxed) && !held.load(std::memory_order_relaxed))
+        return state;
+    held.store(state < 0, std::memory_order_relaxed);
+    return 0;
+}
+
+// Keeps key `vk` from the game for `ms` milliseconds from now.
+void take_key(uint32_t vk, uint64_t ms)
+{
+    if (g_take_key.exchange(vk, std::memory_order_relaxed) != vk) {
+        for (auto& held : g_take_key_held)
+            held.store(false, std::memory_order_relaxed);
+    }
+    g_take_key_until.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+// Puts back what the entries pointed here held (those still pointed here).
+void unhold_key()
+{
+    g_take_key.store(0);
+    g_take_key_until.store(0);
+    for (const auto& [slot, was] : g_key_slots) {
+        if (*slot == reinterpret_cast<void*>(&held_key_state))
+            set_slot(slot, was);
+    }
+    g_key_slots.clear();
+}
+
+// Points `module`'s GetAsyncKeyState at held_key_state: empty when done (or
+// done already), else why not.
+std::string hold_key(HMODULE module)
+{
+    if (!g_key_slots.empty())
+        return {};
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    const auto real = user32 ? reinterpret_cast<KeyStateFn>(GetProcAddress(user32, "GetAsyncKeyState")) : nullptr;
+    g_user32_key_state.store(real);
+    const auto slots = import_slots(module, "user32.dll", "GetAsyncKeyState", reinterpret_cast<const void*>(real));
+    if (slots.empty())
+        return "it does not call GetAsyncKeyState through its import table";
+    for (void** slot : slots) {
+        void* const was = *slot;
+        if (was == reinterpret_cast<void*>(&held_key_state))
+            continue;
+        if (!g_key_state.load())
+            g_key_state.store(reinterpret_cast<KeyStateFn>(was));
+        if (!set_slot(slot, reinterpret_cast<void*>(&held_key_state))) {
+            const DWORD error = GetLastError();
+            unhold_key();
+            return "its import table could not be written (error " + std::to_string(error) + ")";
+        }
+        g_key_slots.emplace_back(slot, was);
+    }
+    return {};
+}
+
+// (2.1.1) Whether a cursor that may move in `clip` is pinned to a spot.
+bool is_pin(const RECT& clip)
+{
+    return clip.right - clip.left <= 4 || clip.bottom - clip.top <= 4;
+}
+
+// (2.1.1) Lets the cursor move while the window is open. VODKA lets go of it
+// by itself (see held_foreground); a mod with a mouse look of its own (RefinedVI)
+// leaves it pinned to the middle of the picture, and pins it again once the
+// window has closed. True: it was pinned.
+bool free_cursor()
+{
+    RECT clip{};
+    return GetClipCursor(&clip) && is_pin(clip) && ClipCursor(nullptr);
+}
+
 // The wheel in the window: it comes to VODKA's window as messages, and VISE
 // gives plugins no mouse. A hook on the messages that window's thread takes
-// (WH_GETMESSAGE) counts the turns while the window wants them; the messages
-// go on as they were.
+// (WH_GETMESSAGE) counts the turns while the window wants them. (2.1.1) It
+// keeps those from the game's window: VODKA takes no wheel while the window is
+// open, but a mod listening there does (RefinedVI: the next weapon).
 std::atomic<bool> g_wheel_wanted{false};
 std::atomic<int> g_wheel{0};
 HHOOK g_wheel_hook = nullptr;
@@ -2984,9 +3096,11 @@ DWORD g_wheel_thread = 0;
 LRESULT CALLBACK wheel_hook(int code, WPARAM wparam, LPARAM lparam)
 {
     if (code == HC_ACTION && wparam == PM_REMOVE && g_wheel_wanted.load(std::memory_order_relaxed)) {
-        const auto* msg = reinterpret_cast<const MSG*>(lparam);
-        if (msg && msg->message == WM_MOUSEWHEEL)
+        auto* msg = reinterpret_cast<MSG*>(lparam);
+        if (msg && msg->message == WM_MOUSEWHEEL) {
             g_wheel.fetch_add(GET_WHEEL_DELTA_WPARAM(msg->wParam), std::memory_order_relaxed);
+            msg->message = WM_NULL;
+        }
     }
     return CallNextHookEx(nullptr, code, wparam, lparam);
 }
@@ -3019,6 +3133,31 @@ void stop_wheel()
         UnhookWindowsHookEx(g_wheel_hook);
     g_wheel_hook = nullptr;
     g_wheel_thread = 0;
+}
+
+// --------------------------------------------- while the game is paused ----
+// (2.1.1) In the game's pause menu VISE's tick stands still, and the tick is
+// what closes the window: one that stayed open there (another mod opened the
+// pause menu with the key that opens the window) took every key and could not
+// be closed. VISE's overlay goes on being drawn, so its frames tell: with no
+// tick for a while nothing of the plugin is drawn and nothing is held, and the
+// window closes as soon as the game goes on. Keys pressed in between are the
+// pause menu's.
+
+std::atomic<uint64_t> g_tick_at{0};       // GetTickCount64 at the last tick (0: none yet)
+std::atomic<uint32_t> g_tick_frames{0};   // the overlay's frames since
+
+void tick_came()
+{
+    g_tick_at.store(GetTickCount64(), std::memory_order_relaxed);
+    g_tick_frames.store(0, std::memory_order_relaxed);
+}
+
+bool game_paused()
+{
+    const uint64_t at = g_tick_at.load(std::memory_order_relaxed);
+    return at && g_tick_frames.load(std::memory_order_relaxed) >= kPausedFrames &&
+           GetTickCount64() - at >= kPausedMs;
 }
 
 // ------------------------------------------------------- the controller ----
@@ -3884,6 +4023,10 @@ struct Plugin {
     bool hold_tried = false;              // the tick's own
     int pad_said = 0;                     // the tick's: 1 said a controller works the window, 2 that it can't
     std::atomic<bool> holding{false};
+    bool key_tried = false;               // the tick's: its key's hold, set up the first time a photo is open (2.1.1)
+    std::atomic<bool> paused{false};      // the game was paused at a frame since the last tick (2.1.1)
+    std::atomic<bool> cursor_freed{false};   // the cursor was pinned to a spot, and let go (2.1.1)
+    bool cursor_said = false;             // the tick's: the log said so
     // The mouse in the window, the overlay thread's own.
     EditorLayout layout;                  // where the window's parts were drawn last
     bool button_down = true;              // the button at the last frame (a press needs a let-go first)
@@ -4983,6 +5126,13 @@ void editor_keys(Plugin& p)
     const int open = p.key_open.exchange(0), pad_open = p.pad_open.exchange(0), set = p.key_set.exchange(0),
               cancel = p.key_cancel.exchange(0), fit = p.key_fit.exchange(0);
     const int screen_next = p.key_screen.exchange(0), screen_back = p.key_screen_back.exchange(0);
+    if (p.paused.load()) {
+        // The game goes on after a pause (2.1.1): what was pressed until now
+        // was for its pause menu.
+        close_editor(p, "the game was paused");
+        p.paused.store(false);
+        return;
+    }
     if ((open || pad_open) && !p.editor_open && p.base && p.view.picture()) {
         if (p.can_edit)
             open_editor(p, open ? keys_now(p)->gallery_name : std::string("the controller's right stick"));
@@ -5010,6 +5160,10 @@ void editor_keys(Plugin& p)
         p.editor.target = ((p.editor.target + screen_next - screen_back) % kTargets + kTargets) % kTargets;
     }
     take_preview(p);
+    if (p.cursor_freed.exchange(false) && !p.cursor_said) {
+        p.cursor_said = true;
+        log(VISE_LOG_INFO, "the mouse was held in one spot (by another mod): it moves while the wallpaper window is open");
+    }
     if (p.canvas_failed.load() && !p.canvas_logged) {
         p.canvas_logged = true;
         log(VISE_LOG_WARN, "VISE gave no canvas for the wallpaper window's photo (it has 16 for everyone); "
@@ -5054,6 +5208,22 @@ void watch_phone(Plugin& p)
     }
     const auto keys = keys_now(p);
     const bool key = keys->gallery && p.have_key, pad = pad_live();
+    // With a photo open its key is kept from the game (see "the key that opens
+    // the window"): set up the first time.
+    if (key && p.base && view.picture() && !p.key_tried) {
+        p.key_tried = true;
+        wchar_t path[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, path, MAX_PATH);
+        const std::string exe = utf8(PathFindFileNameW(path));
+        const std::string why = hold_key(GetModuleHandleW(nullptr));
+        if (why.empty())
+            log(VISE_LOG_INFO, "while a photo is open in the Gallery, " + keys->gallery_name +
+                                   " is kept from the game and its other mods (the plugin answers " + exe +
+                                   "'s GetAsyncKeyState)");
+        else
+            log(VISE_LOG_WARN, "the game sees " + keys->gallery_name + " too while a photo is open in the Gallery: " +
+                                   exe + " " + why);
+    }
     // With a photo open: whether a controller can work the window (VODKA may
     // read controllers through SDL3.dll, past the plugin), once, and again
     // only should that change.
@@ -5087,6 +5257,8 @@ void VISE_CALL on_key(void* user, uint32_t vk, int32_t down, uint32_t modifiers)
     if (!(modifiers & VISE_KEY_MOD_REPEAT))
         kbm_used();
     if (modifiers & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT | VISE_KEY_MOD_REPEAT))
+        return;
+    if (p->paused.load())   // the pause menu's (2.1.1)
         return;
     const auto keys = keys_now(*p);
     if (!p->editing.load()) {
@@ -5347,7 +5519,7 @@ bool draw_window(Plugin& p, const vise_draw_api_v1* draw)
     {
         std::lock_guard<std::mutex> lock(p.editor_mutex);
         Editor& e = p.editor;
-        if (!e.open) {
+        if (!e.open || p.paused.load()) {
             for (auto& h : p.held)
                 h = false;
         } else {
@@ -5381,8 +5553,11 @@ bool draw_window(Plugin& p, const vise_draw_api_v1* draw)
             if (pressed & kPadScreen)
                 p.key_screen.fetch_add(1);
             move_with_keys(p, e, dt, pad);
-            if (holding)
+            if (holding) {
+                if (game_focused() && free_cursor())
+                    p.cursor_freed.store(true);
                 move_with_mouse(p, e, W, H);
+            }
             if (!e.pixels.empty()) {
                 upload.swap(e.pixels);
                 up_w = e.pixels_w;
@@ -5538,7 +5713,16 @@ void VISE_CALL on_hud(void* user, const vise_draw_api_v1* draw)
     if (!p || !draw || !draw->draw_rect || !draw->draw_rect_outline)
         return;
     ++p->frame;
-    if (p->can_edit && draw_window(*p, draw))
+    // The game paused (2.1.1): nothing is drawn over its pause menu, and no key
+    // is kept from it (see "while the game is paused").
+    g_tick_frames.fetch_add(1, std::memory_order_relaxed);
+    if (game_paused())
+        p->paused.store(true);
+    if (p->can_edit && draw_window(*p, draw)) {
+        take_key(keys_now(*p)->gallery, kTakeKeyMs);
+        return;
+    }
+    if (p->paused.load())
         return;
     HudState h;
     {
@@ -5547,6 +5731,10 @@ void VISE_CALL on_hud(void* user, const vise_draw_api_v1* draw)
             return;
         h = p->hud;
     }
+    // While the card offers the window, its key is the plugin's (2.1.1; see "the
+    // key that opens the window").
+    if (h.picture && !h.key.empty() && game_focused())
+        take_key(keys_now(*p)->gallery, kTakeKeyMs);
     // The controller (see "the controller"): while a photo is open, the right
     // stick's click is kept from the game, and opens the window.
     if (h.picture && h.pad && game_focused()) {
@@ -5658,6 +5846,7 @@ void VISE_CALL tick(void* user, double dt)
 {
     auto& p = *static_cast<Plugin*>(user);
     p.clock += (dt > 0.0 && dt < 10.0) ? dt : 0.0;
+    tick_came();
 
     watch_settings(p);
     // The lock screen's script (2.0.0): lock_screen now, the phone's home once
@@ -5949,9 +6138,10 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     if (p->have_events)
         (void)host->unsubscribe_event(host->ctx, p->hello_handle);
     imported::stop();
-    // vodka.exe's GetForegroundWindow and XInputGetState entries as they
-    // were, and the wheel's hook off.
+    // vodka.exe's GetForegroundWindow, GetAsyncKeyState and XInputGetState
+    // entries as they were, and the wheel's hook off.
     unhold_foreground();
+    unhold_key();
     unhold_pad();
     stop_wheel();
     p->worker.stop();
@@ -6373,6 +6563,21 @@ bool close_to(double a, double b, double within)
 __declspec(noinline) HWND ask_foreground()
 {
     return GetForegroundWindow();
+}
+
+// (2.1.1) GetAsyncKeyState, asked through this program's entry, as vodka.exe does.
+__declspec(noinline) SHORT ask_key(int vk)
+{
+    return GetAsyncKeyState(vk);
+}
+
+// A keyboard for the test: the keys down on it.
+std::vector<int> g_fake_keys;
+
+SHORT WINAPI fake_key_state(int vk)
+{
+    return std::find(g_fake_keys.begin(), g_fake_keys.end(), vk) != g_fake_keys.end() ? static_cast<SHORT>(0x8001)
+                                                                                      : SHORT{0};
 }
 
 // Asks XInputGetState through this program's import table, as vodka.exe does.
@@ -7979,6 +8184,79 @@ int wmain(int argc, wchar_t** argv)
         check(!slots.empty() && *slots.front() == user32_fn && g_hold_slots.empty() && ask_foreground() == real,
               "put back: the entry as it was, and nothing held");
     }
+    // (2.1.1) The key that opens the window: this program's GetAsyncKeyState
+    // entry stands in for vodka.exe's, and a keyboard of the test's for the real one.
+    {
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        void* const user32_fn = user32 ? reinterpret_cast<void*>(GetProcAddress(user32, "GetAsyncKeyState")) : nullptr;
+        HMODULE self = GetModuleHandleW(nullptr);
+        const auto slots = import_slots(self, "user32.dll", "GetAsyncKeyState", user32_fn);
+        check(slots.size() == 1 && *slots.front() == user32_fn, "the test's GetAsyncKeyState entry is found");
+        check(hold_key(self).empty() && !slots.empty() && *slots.front() == reinterpret_cast<void*>(&held_key_state) &&
+                  hold_key(self).empty() && g_key_slots.size() == 1 &&
+                  g_key_state.load() == reinterpret_cast<KeyStateFn>(user32_fn),
+              "the key's entry points at its hold, once");
+        g_key_state.store(&fake_key_state);
+        const auto down = [](int vk) { return ask_key(vk) < 0; };
+        g_fake_keys = {'P', 'W'};
+        check(down('P') && down('W') && !down('Q'), "no photo open: every key as it is");
+        take_key('P', 60000);
+        check(!down('P') && ask_key('P') == 0 && down('W') && !down('Q'), "a photo open: P is kept, the others are not");
+        g_take_key_until.store(1);
+        check(!down('P') && down('W'), "the photo gone while P is down: still kept");
+        g_fake_keys = {'W'};
+        check(!down('P'), "P let go");
+        g_fake_keys = {'P', 'W'};
+        check(down('P'), "P pressed again with no photo open: the game's");
+        take_key('P', 1);
+        Sleep(50);
+        check(down('P'), "a hold not asked for again ends by itself");
+        // A digit of the row, which the number pad's stands for too.
+        g_fake_keys = {'4', 'P'};
+        take_key('4', 60000);
+        check(!down('4') && !down(VK_NUMPAD4) && down('P'), "another key named: that one is kept, P no more");
+        g_take_key_until.store(1);
+        check(!down(VK_NUMPAD4) && !down('4'), "its twin up doesn't let go of it");
+        g_fake_keys = {VK_NUMPAD4};
+        check(down(VK_NUMPAD4) && !down('4'), "the twin pressed then: the game's");
+        take_key('4', 60000);
+        check(!down(VK_NUMPAD4), "a photo open: the twin is kept too");
+        take_key(0, 60000);
+        g_fake_keys = {'P', VK_NUMPAD4};
+        check(down('P') && down(VK_NUMPAD4), "no key named: none kept");
+        take_key('P', 60000);
+        unhold_key();
+        check(!slots.empty() && *slots.front() == user32_fn && g_key_slots.empty(), "put back: the key's entry as it was");
+        g_key_state.store(&held_key_state);
+        g_user32_key_state.store(&held_key_state);
+        check(held_key_state('P') == 0, "an entry that held the hold itself: no call into itself");
+        g_key_state.store(nullptr);
+        g_user32_key_state.store(nullptr);
+    }
+    // (2.1.1) The cursor: a clip of a few pixels is a pin.
+    check(is_pin({1280, 720, 1281, 721}) && is_pin({0, 0, 2560, 4}) && !is_pin({1, 1, 2559, 1439}) &&
+              !is_pin({-2560, 0, 2560, 1440}),
+          "the cursor: pinned to a spot, and not (the window, the whole desktop)");
+    // (2.1.1) The game paused: no tick for a while, and frames meanwhile.
+    {
+        g_tick_at.store(0);
+        g_tick_frames.store(1000);
+        const bool none_yet = !game_paused();
+        tick_came();
+        const bool just_came = !game_paused();
+        g_tick_frames.store(1000);
+        const bool many_frames = !game_paused();
+        g_tick_at.store(GetTickCount64() - kPausedMs);
+        const bool paused = game_paused();
+        g_tick_frames.store(kPausedFrames - 1);
+        const bool stutter = !game_paused();
+        tick_came();
+        check(none_yet && just_came && many_frames && paused && stutter && !game_paused(),
+              "the game is paused: no tick for a while with frames drawn meanwhile (not before the first tick, nor when "
+              "the game stutters), until the next tick");
+        g_tick_at.store(0);
+        g_tick_frames.store(0);
+    }
     // The wheel: a hook on a thread's messages counts its turns while wanted.
     {
         MSG msg;
@@ -8000,10 +8278,12 @@ int wmain(int argc, wchar_t** argv)
         g_wheel_wanted.store(true);
         turn(2 * WHEEL_DELTA);
         turn(-WHEEL_DELTA);
-        check(take() == 2 && g_wheel.load() == WHEEL_DELTA, "turns counted once each, with their sign; the messages go on");
+        check(take() == 0 && g_wheel.load() == WHEEL_DELTA,
+              "turns counted once each, with their sign, and kept from the game's window (2.1.1)");
         g_wheel_wanted.store(false);
         turn(WHEEL_DELTA);
-        check(take() == 1 && g_wheel.load() == WHEEL_DELTA, "not counted while the window does not want them");
+        check(take() == 1 && g_wheel.load() == WHEEL_DELTA,
+              "not counted while the window does not want them, and the game's window gets them");
         stop_wheel();
         g_wheel_wanted.store(true);
         turn(WHEEL_DELTA);

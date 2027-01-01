@@ -953,7 +953,7 @@ int main(int argc, char** argv)
         constexpr char kSettingsEvent[] = "framedvi:settings";
         constexpr char kHomeEvent[] = "framedvi:home";
         constexpr char kHello[] = "framedvi:hello";
-        constexpr char kHello210[] = "{\"version\":\"2.1.0\",\"wallpaper\":1}";
+        constexpr char kHello211[] = "{\"version\":\"2.1.1\",\"wallpaper\":1}";
         host.subscribe_event = &host_subscribe_event;
         host.unsubscribe_event = &host_unsubscribe_event;
         host.emit_event = &host_emit_event;
@@ -1000,7 +1000,7 @@ int main(int argc, char** argv)
         const std::size_t settings_a = sent_count(kSettingsEvent);
         check(deliver(kHello, "{\"version\":\"1.9.9\"}") == 1, "13a: a hello of another version delivered");
         run(1.0);
-        check(has(g_log, "the lock screen's script is 1.9.9, this plugin 2.1.0: put in both from the same FramedVI") &&
+        check(has(g_log, "the lock screen's script is 1.9.9, this plugin 2.1.1: put in both from the same FramedVI") &&
                   has(g_log, "the lock screen's script is running but can't show a photo") &&
                   sent_count(kLockEvent) == 0 && !has_picture("framedvi_lock"),
               "13a: no photo offered, nothing sent of one, no picture; the versions logged");
@@ -1008,10 +1008,10 @@ int main(int argc, char** argv)
         check(sent_count(kSettingsEvent) == settings_a + 1 && sent_count(kHomeEvent) == homes0 + 1 && home &&
                   home->payload.rfind(want_home, 0) == 0,
               "13a: after its hello: lock_screen and the home again");
-        // b) 2.1.0: the photo from the last run, cut to the lock screen's shape, and its script told.
+        // b) 2.1.1: the photo from the last run, cut to the lock screen's shape, and its script told.
         const int rgba_b = rgba_calls();
         g_log.clear();
-        check(deliver(kHello, kHello210) == 1, "13b: a hello of 2.1.0 delivered");
+        check(deliver(kHello, kHello211) == 1, "13b: a hello of 2.1.1 delivered");
         run(1.0);
         char want[200];
         std::snprintf(want, sizeof want,
@@ -1033,7 +1033,7 @@ int main(int argc, char** argv)
         // c) Its script again (reloaded): told again, the photo not read again.
         const std::size_t sent_c = sent_count(kLockEvent);
         const std::size_t settings_c = sent_count(kSettingsEvent);
-        deliver(kHello, "{ \"wallpaper\" : 1, \"version\" : \"2.1.0\" }");
+        deliver(kHello, "{ \"wallpaper\" : 1, \"version\" : \"2.1.1\" }");
         run(0.5);
         told = last_sent(kLockEvent);
         check(sent_count(kLockEvent) == sent_c + 1 && told && told->payload == want && rgba_calls() == rgba_b + 1 &&
@@ -1089,7 +1089,7 @@ int main(int argc, char** argv)
         check(init(&host, &info) == VISE_OK, "13g: init ok");
         run(0.5);
         const int rgba_g = rgba_calls();
-        deliver(kHello, kHello210);
+        deliver(kHello, kHello211);
         run(1.0);
         told = last_sent(kLockEvent);
         check(has(g_log, "'camera:9999' is gone; the lock screen keeps its own background") && told &&
@@ -1107,7 +1107,7 @@ int main(int argc, char** argv)
         check(has(g_log, "(lock_screen_photo is off)"), "13h: the log says it is off");
         run(0.5);
         const int rgba_h = rgba_calls();
-        deliver(kHello, kHello210);
+        deliver(kHello, kHello211);
         run(1.0);
         told = last_sent(kLockEvent);
         check(told && told->payload == "{\"photo\":false}" && rgba_calls() == rgba_h,
@@ -1129,7 +1129,7 @@ int main(int argc, char** argv)
             info = {};
             check(init(&host, &info) == VISE_OK, "13i: init ok");
             run(0.5);
-            deliver(kHello, kHello210);
+            deliver(kHello, kHello211);
             run(1.0);
             told = last_sent(kLockEvent);
             lock_light[i] = last_light();
